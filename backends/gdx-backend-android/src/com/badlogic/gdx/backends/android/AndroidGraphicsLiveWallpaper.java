@@ -109,47 +109,9 @@ public final class AndroidGraphicsLiveWallpaper extends AndroidGraphics {
 	}
 
 	@Override
-	protected void notifyLifecycleListenersResume () {
-		app.getApplicationListener().resume();
-		Gdx.app.log("AndroidGraphics", "resumed");
-	}
-	
-	@Override
-	protected void notifyLifecycleListenersPause () {
-		app.getApplicationListener().pause();
-		Gdx.app.log("AndroidGraphics", "paused");
-	}
-	
-	@Override
-	protected void notifyLifecycleListenersDispose () {
-		app.getApplicationListener().dispose();
-		Gdx.app.log("AndroidGraphics", "destroyed");
-	}
-	
-	@Override
-	protected void processRunnablesAndRender () {
-		synchronized (app.getRunnables()) {
-			app.getExecutedRunnables().clear();
-			app.getExecutedRunnables().addAll(app.getRunnables());
-			app.getRunnables().clear();
-
-			for (int i = 0; i < app.getExecutedRunnables().size; i++) {
-				try {
-					app.getExecutedRunnables().get(i).run();
-				} catch (Throwable t) {
-					t.printStackTrace();
-				}
-			}
-		}
-
-		app.getInput().processEvents();
-		frameId++;
-		app.getApplicationListener().render();
-	}
-
-	@Override
 	public void onDrawFrame (javax.microedition.khronos.opengles.GL10 gl) {
 		long time = System.nanoTime();
+		// After pause deltaTime can have somewhat huge value that destabilizes the mean, so let's cut it off
 		if (!resume) {
 			deltaTime = (time - lastFrameTime) / 1000000000.0f;
 		} else {
@@ -161,20 +123,12 @@ public final class AndroidGraphicsLiveWallpaper extends AndroidGraphics {
 		boolean lpause = false;
 		boolean ldestroy = false;
 		boolean lresume = false;
-		boolean lglResourcesNeedRestore = false;
-		boolean lpendingResize = false;
 
 		synchronized (synch) {
 			lrunning = running;
 			lpause = pause;
 			ldestroy = destroy;
 			lresume = resume;
-			lglResourcesNeedRestore = glResourcesNeedRestore;
-			lpendingResize = pendingResize;
-
-			if (glResourcesNeedRestore) {
-				glResourcesNeedRestore = false;
-			}
 
 			if (resume) {
 				resume = false;
@@ -192,28 +146,54 @@ public final class AndroidGraphicsLiveWallpaper extends AndroidGraphics {
 			}
 		}
 
-		if (lglResourcesNeedRestore) {
-			restoreGLResources();
-		}
-
-		if (lpendingResize) {
-			executePendingResize();
-		}
-
 		if (lresume) {
-			notifyLifecycleListenersResume();
+			// ((AndroidAudio)app.getAudio()).resume(); // jw: moved to AndroidLiveWallpaper.onResume
+			app.getApplicationListener().resume();
+			Gdx.app.log("AndroidGraphics", "resumed");
 		}
 
+		// HACK: added null check to handle set wallpaper from preview null
+		// error in renderer
+		// jw: this hack is not working always, renderer ends with error for some devices - because of uninitialized gl context
+		// jw: now it shouldn't be necessary - after wallpaper backend refactoring:)
 		if (lrunning) {
-			processRunnablesAndRender();
+
+			// jw: changed
+			synchronized (app.getRunnables()) {
+				app.getExecutedRunnables().clear();
+				app.getExecutedRunnables().addAll(app.getRunnables());
+				app.getRunnables().clear();
+
+				for (int i = 0; i < app.getExecutedRunnables().size; i++) {
+					try {
+						app.getExecutedRunnables().get(i).run();
+					} catch (Throwable t) {
+						t.printStackTrace();
+					}
+				}
+			}
+			/*
+			 * synchronized (app.runnables) { for (int i = 0; i < app.runnables.size; i++) { app.runnables.get(i).run(); }
+			 * app.runnables.clear(); }
+			 */
+
+			app.getInput().processEvents();
+			frameId++;
+			app.getApplicationListener().render();
 		}
 
+		// jw: never called on lvp, why? see description in AndroidLiveWallpaper.onPause
 		if (lpause) {
-			notifyLifecycleListenersPause();
+			app.getApplicationListener().pause();
+			// ((AndroidAudio)app.getAudio()).pause(); jw: moved to AndroidLiveWallpaper.onPause
+			Gdx.app.log("AndroidGraphics", "paused");
 		}
 
+		// jw: never called on lwp, why? see description in AndroidLiveWallpaper.onPause
 		if (ldestroy) {
-			notifyLifecycleListenersDispose();
+			app.getApplicationListener().dispose();
+			// ((AndroidAudio)app.getAudio()).dispose(); jw: moved to AndroidLiveWallpaper.onDestroy
+			Gdx.app.log("AndroidGraphics", "destroyed");
 		}
 
 		if (time - frameStart > 1000000000) {

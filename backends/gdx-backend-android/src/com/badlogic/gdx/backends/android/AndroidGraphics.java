@@ -87,13 +87,6 @@ public class AndroidGraphics extends AbstractGraphics implements Renderer {
 	volatile boolean pause = false;
 	volatile boolean resume = false;
 	volatile boolean destroy = false;
-	
-	EGLContext lastEglContext;
-	volatile boolean glResourcesNeedRestore = false;
-	volatile boolean glResourcesRestored = true;
-	volatile boolean pendingResize = false;
-	int pendingResizeWidth = 0;
-	int pendingResizeHeight = 0;
 
 	private float ppiX = 0;
 	private float ppiY = 0;
@@ -325,31 +318,25 @@ public class AndroidGraphics extends AbstractGraphics implements Renderer {
 				running = true;
 			}
 		}
-		synchronized (synch) {
-			pendingResize = true;
-			pendingResizeWidth = width;
-			pendingResizeHeight = height;
-		}
+		app.getApplicationListener().resize(width, height);
 	}
 
 	@Override
 	public void onSurfaceCreated (javax.microedition.khronos.opengles.GL10 gl, EGLConfig config) {
-		EGLContext newEglContext = ((EGL10)EGLContext.getEGL()).eglGetCurrentContext();
-		
-		if (lastEglContext == null) {
-			lastEglContext = newEglContext;
-			glResourcesRestored = true;
-		} else if (newEglContext != lastEglContext) {
-			lastEglContext = newEglContext;
-			glResourcesNeedRestore = true;
-			glResourcesRestored = false;
-		}
-		
-		eglContext = newEglContext;
+		eglContext = ((EGL10)EGLContext.getEGL()).eglGetCurrentContext();
 		setupGL(gl);
 		logConfig(config);
 		updatePpi();
 		updateSafeAreaInsets();
+
+		Mesh.invalidateAllMeshes(app);
+		Texture.invalidateAllTextures(app);
+		Cubemap.invalidateAllCubemaps(app);
+		TextureArray.invalidateAllTextureArrays(app);
+		ShaderProgram.invalidateAllShaderPrograms(app);
+		FrameBuffer.invalidateAllFrameBuffers(app);
+
+		logManagedCachesStatus();
 
 		Display display = app.getWindowManager().getDefaultDisplay();
 		this.width = display.getWidth();
@@ -466,86 +453,11 @@ public class AndroidGraphics extends AbstractGraphics implements Renderer {
 		}
 	}
 
-	protected void restoreGLResources () {
-		Gdx.gl20.glClear(GL20.GL_COLOR_BUFFER_BIT);
-		Mesh.invalidateAllMeshes(app);
-		Texture.invalidateAllTextures(app);
-		Cubemap.invalidateAllCubemaps(app);
-		TextureArray.invalidateAllTextureArrays(app);
-		FrameBuffer.invalidateAllFrameBuffers(app);
-		ShaderProgram.invalidateAllShaderPrograms(app);
-		logManagedCachesStatus();
-		synchronized (synch) {
-			glResourcesRestored = true;
-		}
-	}
-	
-	protected void notifyLifecycleListenersResume () {
-		SnapshotArray<LifecycleListener> lifecycleListeners = app.getLifecycleListeners();
-		synchronized (lifecycleListeners) {
-			LifecycleListener[] listeners = lifecycleListeners.begin();
-			for (int i = 0, n = lifecycleListeners.size; i < n; ++i) {
-				listeners[i].resume();
-			}
-			lifecycleListeners.end();
-		}
-		app.getApplicationListener().resume();
-		Gdx.app.log(LOG_TAG, "resumed");
-	}
-	
-	protected void notifyLifecycleListenersPause () {
-		SnapshotArray<LifecycleListener> lifecycleListeners = app.getLifecycleListeners();
-		synchronized (lifecycleListeners) {
-			LifecycleListener[] listeners = lifecycleListeners.begin();
-			for (int i = 0, n = lifecycleListeners.size; i < n; ++i) {
-				listeners[i].pause();
-			}
-		}
-		app.getApplicationListener().pause();
-		Gdx.app.log(LOG_TAG, "paused");
-	}
-	
-	protected void notifyLifecycleListenersDispose () {
-		SnapshotArray<LifecycleListener> lifecycleListeners = app.getLifecycleListeners();
-		synchronized (lifecycleListeners) {
-			LifecycleListener[] listeners = lifecycleListeners.begin();
-			for (int i = 0, n = lifecycleListeners.size; i < n; ++i) {
-				listeners[i].dispose();
-			}
-		}
-		app.getApplicationListener().dispose();
-		Gdx.app.log(LOG_TAG, "destroyed");
-	}
-	
-	protected void processRunnablesAndRender () {
-		synchronized (app.getRunnables()) {
-			app.getExecutedRunnables().clear();
-			app.getExecutedRunnables().addAll(app.getRunnables());
-			app.getRunnables().clear();
-		}
-
-		for (int i = 0; i < app.getExecutedRunnables().size; i++) {
-			app.getExecutedRunnables().get(i).run();
-		}
-		app.getInput().processEvents();
-		frameId++;
-		app.getApplicationListener().render();
-	}
-	
-	protected void executePendingResize () {
-		int width, height;
-		synchronized (synch) {
-			width = pendingResizeWidth;
-			height = pendingResizeHeight;
-			pendingResize = false;
-		}
-		app.getApplicationListener().resize(width, height);
-	}
-
 	@Override
 	public void onDrawFrame (javax.microedition.khronos.opengles.GL10 gl) {
 		long time = System.nanoTime();
 		if (lastFrameTime > time) lastFrameTime = time;
+		// After pause deltaTime can have somewhat huge value that destabilizes the mean, so let's cut it off
 		if (!resume) {
 			deltaTime = (time - lastFrameTime) / 1000000000.0f;
 		} else {
@@ -557,20 +469,12 @@ public class AndroidGraphics extends AbstractGraphics implements Renderer {
 		boolean lpause = false;
 		boolean ldestroy = false;
 		boolean lresume = false;
-		boolean lglResourcesNeedRestore = false;
-		boolean lpendingResize = false;
 
 		synchronized (synch) {
 			lrunning = running;
 			lpause = pause;
 			ldestroy = destroy;
 			lresume = resume;
-			lglResourcesNeedRestore = glResourcesNeedRestore;
-			lpendingResize = pendingResize;
-
-			if (glResourcesNeedRestore) {
-				glResourcesNeedRestore = false;
-			}
 
 			if (resume) {
 				resume = false;
@@ -587,28 +491,56 @@ public class AndroidGraphics extends AbstractGraphics implements Renderer {
 			}
 		}
 
-		if (lglResourcesNeedRestore) {
-			restoreGLResources();
-		}
-
-		if (lpendingResize) {
-			executePendingResize();
-		}
-
 		if (lresume) {
-			notifyLifecycleListenersResume();
+			SnapshotArray<LifecycleListener> lifecycleListeners = app.getLifecycleListeners();
+			synchronized (lifecycleListeners) {
+				LifecycleListener[] listeners = lifecycleListeners.begin();
+				for (int i = 0, n = lifecycleListeners.size; i < n; ++i) {
+					listeners[i].resume();
+				}
+				lifecycleListeners.end();
+			}
+			app.getApplicationListener().resume();
+			Gdx.app.log(LOG_TAG, "resumed");
 		}
 
 		if (lrunning) {
-			processRunnablesAndRender();
+			synchronized (app.getRunnables()) {
+				app.getExecutedRunnables().clear();
+				app.getExecutedRunnables().addAll(app.getRunnables());
+				app.getRunnables().clear();
+			}
+
+			for (int i = 0; i < app.getExecutedRunnables().size; i++) {
+				app.getExecutedRunnables().get(i).run();
+			}
+			app.getInput().processEvents();
+			frameId++;
+			app.getApplicationListener().render();
 		}
 
 		if (lpause) {
-			notifyLifecycleListenersPause();
+			SnapshotArray<LifecycleListener> lifecycleListeners = app.getLifecycleListeners();
+			synchronized (lifecycleListeners) {
+				LifecycleListener[] listeners = lifecycleListeners.begin();
+				for (int i = 0, n = lifecycleListeners.size; i < n; ++i) {
+					listeners[i].pause();
+				}
+			}
+			app.getApplicationListener().pause();
+			Gdx.app.log(LOG_TAG, "paused");
 		}
 
 		if (ldestroy) {
-			notifyLifecycleListenersDispose();
+			SnapshotArray<LifecycleListener> lifecycleListeners = app.getLifecycleListeners();
+			synchronized (lifecycleListeners) {
+				LifecycleListener[] listeners = lifecycleListeners.begin();
+				for (int i = 0, n = lifecycleListeners.size; i < n; ++i) {
+					listeners[i].dispose();
+				}
+			}
+			app.getApplicationListener().dispose();
+			Gdx.app.log(LOG_TAG, "destroyed");
 		}
 
 		if (time - frameStart > 1000000000) {

@@ -147,25 +147,9 @@ public abstract class BaseTiledMapLoader<P extends BaseTiledMapLoader.Parameters
 		}
 	}
 
-	protected TiledMapTileLayer.Cell createTileLayerCell (boolean flipHorizontally, boolean flipVertically,
-		boolean flipDiagonally) {
+	protected TiledMapTileLayer.Cell createTileLayerCell (int gid) {
 		TiledMapTileLayer.Cell cell = new TiledMapTileLayer.Cell();
-		if (flipDiagonally) {
-			if (flipHorizontally && flipVertically) {
-				cell.setFlipHorizontally(true);
-				cell.setRotation(TiledMapTileLayer.Cell.ROTATE_270);
-			} else if (flipHorizontally) {
-				cell.setRotation(TiledMapTileLayer.Cell.ROTATE_270);
-			} else if (flipVertically) {
-				cell.setRotation(TiledMapTileLayer.Cell.ROTATE_90);
-			} else {
-				cell.setFlipVertically(true);
-				cell.setRotation(TiledMapTileLayer.Cell.ROTATE_270);
-			}
-		} else {
-			cell.setFlipHorizontally(flipHorizontally);
-			cell.setFlipVertically(flipVertically);
-		}
+		cell.getTransform().setFromTiledGid(gid);
 		return cell;
 	}
 

@@ -33,7 +33,7 @@ import com.badlogic.gdx.maps.tiled.TiledMapImageLayer;
 import com.badlogic.gdx.maps.tiled.TiledMapRenderer;
 import com.badlogic.gdx.maps.tiled.TiledMapTile;
 import com.badlogic.gdx.maps.tiled.TiledMapTileLayer;
-import com.badlogic.gdx.maps.tiled.TiledMapTileLayer.Cell;
+import com.badlogic.gdx.maps.tiled.TileTransform;
 import com.badlogic.gdx.math.Matrix4;
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.utils.Disposable;
@@ -246,15 +246,21 @@ public class OrthoCachedTiledMapRenderer implements TiledMapRenderer, Disposable
 				if (tile == null) continue;
 
 				count++;
-				final boolean flipX = cell.getFlipHorizontally();
-				final boolean flipY = cell.getFlipVertically();
-				final int rotations = cell.getRotation();
+				TileTransform tileTransform = cell.getTransform();
 
 				final TextureRegion region = tile.getTextureRegion();
 				final Texture texture = region.getTexture();
 
-				final float x1 = col * layerTileWidth + tile.getOffsetX() * unitScale + layerOffsetX;
-				final float y1 = row * layerTileHeight + tile.getOffsetY() * unitScale + layerOffsetY;
+				float tileOffsetX = tile.getOffsetX();
+				float tileOffsetY = tile.getOffsetY();
+				float regionWidth = region.getRegionWidth();
+				float regionHeight = region.getRegionHeight();
+
+				float transformedOffsetX = tileTransform.getTransformedOffsetX(tileOffsetX, tileOffsetY, regionWidth, regionHeight);
+				float transformedOffsetY = tileTransform.getTransformedOffsetY(tileOffsetX, tileOffsetY, regionWidth, regionHeight);
+
+				final float x1 = col * layerTileWidth + transformedOffsetX * unitScale + layerOffsetX;
+				final float y1 = row * layerTileHeight + transformedOffsetY * unitScale + layerOffsetY;
 				final float x2 = x1 + region.getRegionWidth() * unitScale;
 				final float y2 = y1 + region.getRegionHeight() * unitScale;
 
@@ -268,90 +274,21 @@ public class OrthoCachedTiledMapRenderer implements TiledMapRenderer, Disposable
 				vertices[X1] = x1;
 				vertices[Y1] = y1;
 				vertices[C1] = color;
-				vertices[U1] = u1;
-				vertices[V1] = v1;
 
 				vertices[X2] = x1;
 				vertices[Y2] = y2;
 				vertices[C2] = color;
-				vertices[U2] = u1;
-				vertices[V2] = v2;
 
 				vertices[X3] = x2;
 				vertices[Y3] = y2;
 				vertices[C3] = color;
-				vertices[U3] = u2;
-				vertices[V3] = v2;
 
 				vertices[X4] = x2;
 				vertices[Y4] = y1;
 				vertices[C4] = color;
-				vertices[U4] = u2;
-				vertices[V4] = v1;
 
-				if (flipX) {
-					float temp = vertices[U1];
-					vertices[U1] = vertices[U3];
-					vertices[U3] = temp;
-					temp = vertices[U2];
-					vertices[U2] = vertices[U4];
-					vertices[U4] = temp;
-				}
-				if (flipY) {
-					float temp = vertices[V1];
-					vertices[V1] = vertices[V3];
-					vertices[V3] = temp;
-					temp = vertices[V2];
-					vertices[V2] = vertices[V4];
-					vertices[V4] = temp;
-				}
-				if (rotations != 0) {
-					switch (rotations) {
-					case Cell.ROTATE_90: {
-						float tempV = vertices[V1];
-						vertices[V1] = vertices[V2];
-						vertices[V2] = vertices[V3];
-						vertices[V3] = vertices[V4];
-						vertices[V4] = tempV;
+				tileTransform.applyToVertices(vertices, u1, v1, u2, v2);
 
-						float tempU = vertices[U1];
-						vertices[U1] = vertices[U2];
-						vertices[U2] = vertices[U3];
-						vertices[U3] = vertices[U4];
-						vertices[U4] = tempU;
-						break;
-					}
-					case Cell.ROTATE_180: {
-						float tempU = vertices[U1];
-						vertices[U1] = vertices[U3];
-						vertices[U3] = tempU;
-						tempU = vertices[U2];
-						vertices[U2] = vertices[U4];
-						vertices[U4] = tempU;
-						float tempV = vertices[V1];
-						vertices[V1] = vertices[V3];
-						vertices[V3] = tempV;
-						tempV = vertices[V2];
-						vertices[V2] = vertices[V4];
-						vertices[V4] = tempV;
-						break;
-					}
-					case Cell.ROTATE_270: {
-						float tempV = vertices[V1];
-						vertices[V1] = vertices[V4];
-						vertices[V4] = vertices[V3];
-						vertices[V3] = vertices[V2];
-						vertices[V2] = tempV;
-
-						float tempU = vertices[U1];
-						vertices[U1] = vertices[U4];
-						vertices[U4] = vertices[U3];
-						vertices[U3] = vertices[U2];
-						vertices[U2] = tempU;
-						break;
-					}
-					}
-				}
 				spriteCache.add(texture, vertices, 0, NUM_VERTICES);
 			}
 		}

@@ -89,11 +89,7 @@ public class TiledMapTileLayer extends MapLayer {
 
 		private TiledMapTile tile;
 
-		private boolean flipHorizontally;
-
-		private boolean flipVertically;
-
-		private int rotation;
+		private final TileTransform transform = new TileTransform();
 
 		/** @return The tile currently assigned to this cell. */
 		public TiledMapTile getTile () {
@@ -109,9 +105,23 @@ public class TiledMapTileLayer extends MapLayer {
 			return this;
 		}
 
+		/** @return The {@link TileTransform} for this cell. */
+		public TileTransform getTransform () {
+			return transform;
+		}
+
+		/** Sets the transform for this cell.
+		 * 
+		 * @param transform the {@link TileTransform} to use.
+		 * @return this, for method chaining */
+		public Cell setTransform (TileTransform transform) {
+			this.transform.set(transform);
+			return this;
+		}
+
 		/** @return Whether the tile should be flipped horizontally. */
 		public boolean getFlipHorizontally () {
-			return flipHorizontally;
+			return transform.getFlipHorizontally();
 		}
 
 		/** Sets whether to flip the tile horizontally.
@@ -119,13 +129,13 @@ public class TiledMapTileLayer extends MapLayer {
 		 * @param flipHorizontally whether or not to flip the tile horizontally.
 		 * @return this, for method chaining */
 		public Cell setFlipHorizontally (boolean flipHorizontally) {
-			this.flipHorizontally = flipHorizontally;
+			transform.setFlipHorizontally(flipHorizontally);
 			return this;
 		}
 
 		/** @return Whether the tile should be flipped vertically. */
 		public boolean getFlipVertically () {
-			return flipVertically;
+			return transform.getFlipVertically();
 		}
 
 		/** Sets whether to flip the tile vertically.
@@ -133,13 +143,13 @@ public class TiledMapTileLayer extends MapLayer {
 		 * @param flipVertically whether or not this tile should be flipped vertically.
 		 * @return this, for method chaining */
 		public Cell setFlipVertically (boolean flipVertically) {
-			this.flipVertically = flipVertically;
+			transform.setFlipVertically(flipVertically);
 			return this;
 		}
 
 		/** @return The rotation of this cell, in 90 degree increments. */
 		public int getRotation () {
-			return rotation;
+			return transform.getRotation();
 		}
 
 		/** Sets the rotation of this cell, in 90 degree increments.
@@ -147,13 +157,13 @@ public class TiledMapTileLayer extends MapLayer {
 		 * @param rotation the rotation in 90 degree increments (see ints below).
 		 * @return this, for method chaining */
 		public Cell setRotation (int rotation) {
-			this.rotation = rotation;
+			transform.setRotation(rotation);
 			return this;
 		}
 
-		public static final int ROTATE_0 = 0;
-		public static final int ROTATE_90 = 1;
-		public static final int ROTATE_180 = 2;
-		public static final int ROTATE_270 = 3;
+		public static final int ROTATE_0 = TileTransform.ROTATE_0;
+		public static final int ROTATE_90 = TileTransform.ROTATE_90;
+		public static final int ROTATE_180 = TileTransform.ROTATE_180;
+		public static final int ROTATE_270 = TileTransform.ROTATE_270;
 	}
 }
