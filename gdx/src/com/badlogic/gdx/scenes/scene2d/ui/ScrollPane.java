@@ -130,6 +130,9 @@ public class ScrollPane extends WidgetGroup implements Styleable<ScrollPane.Scro
 						handlePosition = hKnobBounds.x;
 						touchScrollH = true;
 						draggingPointer = pointer;
+						// Claim pointer for scrollbar dragging.
+						Stage stage = getStage();
+						if (stage != null) stage.setPointerScrollOwner(pointer, ScrollPane.this);
 						return true;
 					}
 					setScrollX(amountX + actorArea.width * (x < hKnobBounds.x ? -1 : 1));
@@ -143,6 +146,9 @@ public class ScrollPane extends WidgetGroup implements Styleable<ScrollPane.Scro
 						handlePosition = vKnobBounds.y;
 						touchScrollV = true;
 						draggingPointer = pointer;
+						// Claim pointer for scrollbar dragging.
+						Stage stage = getStage();
+						if (stage != null) stage.setPointerScrollOwner(pointer, ScrollPane.this);
 						return true;
 					}
 					setScrollY(amountY + actorArea.height * (y < vKnobBounds.y ? 1 : -1));
@@ -153,6 +159,9 @@ public class ScrollPane extends WidgetGroup implements Styleable<ScrollPane.Scro
 
 			public void touchUp (InputEvent event, float x, float y, int pointer, int button) {
 				if (pointer != draggingPointer) return;
+				// Release pointer ownership when scrollbar drag ends.
+				Stage stage = getStage();
+				if (stage != null) stage.clearPointerScrollOwner(pointer, ScrollPane.this);
 				cancel();
 			}
 
@@ -189,6 +198,8 @@ public class ScrollPane extends WidgetGroup implements Styleable<ScrollPane.Scro
 	/** Called by constructor. */
 	protected ActorGestureListener getFlickScrollListener () {
 		return new ActorGestureListener() {
+			boolean panning;
+
 			public void pan (InputEvent event, float x, float y, float deltaX, float deltaY) {
 				setScrollbarsVisible(true);
 				if (!scrollX) deltaX = 0;
@@ -196,7 +207,16 @@ public class ScrollPane extends WidgetGroup implements Styleable<ScrollPane.Scro
 				amountX -= deltaX;
 				amountY += deltaY;
 				clamp();
-				if (cancelTouchFocus && (deltaX != 0 || deltaY != 0)) cancelTouchFocus();
+				if (cancelTouchFocus && (deltaX != 0 || deltaY != 0)) {
+					if (!panning) {
+						panning = true;
+						// Claim this pointer for exclusive scroll handling, preventing ancestor ScrollPanes from receiving
+						// further touchDragged events for this pointer.
+						Stage stage = getStage();
+						if (stage != null) stage.setPointerScrollOwner(event.getPointer(), ScrollPane.this);
+					}
+					cancelTouchFocus();
+				}
 			}
 
 			public void fling (InputEvent event, float x, float y, int button) {
@@ -210,10 +230,27 @@ public class ScrollPane extends WidgetGroup implements Styleable<ScrollPane.Scro
 
 			public boolean handle (Event event) {
 				if (super.handle(event)) {
-					if (((InputEvent)event).getType() == InputEvent.Type.touchDown) flingTimer = 0;
+					InputEvent inputEvent = (InputEvent)event;
+					if (inputEvent.getType() == InputEvent.Type.touchDown) {
+						panning = false;
+						flingTimer = 0;
+					} else if (inputEvent.getType() == InputEvent.Type.touchUp) {
+						panning = false;
+						// Release pointer ownership when gesture ends normally.
+						Stage stage = getStage();
+						if (stage != null) stage.clearPointerScrollOwner(inputEvent.getPointer(), ScrollPane.this);
+					}
 					return true;
-				} else if (event instanceof InputEvent && ((InputEvent)event).isTouchFocusCancel()) //
+				} else if (event instanceof InputEvent && ((InputEvent)event).isTouchFocusCancel()) {
+					panning = false;
+					// Release pointer ownership when gesture is cancelled by ancestor takeover.
+					InputEvent inputEvent = (InputEvent)event;
+					Stage stage = getStage();
+					if (stage != null) stage.clearPointerScrollOwner(inputEvent.getPointer(), ScrollPane.this);
+					// Stop only the scroll-related animation, preserve click/button semantics.
+					stopFling();
 					cancel();
+				}
 				return false;
 			}
 		};
@@ -256,6 +293,14 @@ public class ScrollPane extends WidgetGroup implements Styleable<ScrollPane.Scro
 	public void cancelTouchFocus () {
 		Stage stage = getStage();
 		if (stage != null) stage.cancelTouchFocusExcept(flickScrollListener, this);
+	}
+
+	/** Stops any in-progress fling animation without resetting panning state. Called from
+	 * {@link #getFlickScrollListener()} when the gesture is cancelled by an ancestor or the stage. */
+	void stopFling () {
+		flingTimer = 0;
+		velocityX = 0;
+		velocityY = 0;
 	}
 
 	/** If currently scrolling by tracking a touch down, stop scrolling. */

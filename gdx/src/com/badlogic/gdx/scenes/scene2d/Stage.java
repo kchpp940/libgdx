@@ -40,6 +40,7 @@ import com.badlogic.gdx.scenes.scene2d.utils.FocusListener.FocusEvent;
 import com.badlogic.gdx.scenes.scene2d.utils.ScissorStack;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.Disposable;
+import com.badlogic.gdx.utils.IntMap;
 import com.badlogic.gdx.utils.Null;
 import com.badlogic.gdx.utils.Pool.Poolable;
 import com.badlogic.gdx.utils.PoolManager;
@@ -80,6 +81,7 @@ public class Stage extends InputAdapter implements Disposable {
 	private @Null Actor mouseOverActor;
 	private @Null Actor keyboardFocus, scrollFocus;
 	final SnapshotArray<TouchFocus> touchFocuses = new SnapshotArray<>(true, 4, TouchFocus[]::new);
+	private final IntMap<Actor> pointerScrollOwner = new IntMap<>();
 	private boolean actionsRequestRendering = true;
 
 	private ShapeRenderer debugShapes;
@@ -312,12 +314,17 @@ public class Stage extends InputAdapter implements Disposable {
 		event.setStageY(tempCoords.y);
 		event.setPointer(pointer);
 
+		// If a ScrollPane has claimed this pointer, skip its ancestor ScrollPanes to prevent nested scroll conflicts.
+		Actor scrollOwner = pointerScrollOwner.get(pointer);
+
 		SnapshotArray<TouchFocus> touchFocuses = this.touchFocuses;
 		TouchFocus[] focuses = touchFocuses.begin();
 		for (int i = 0, n = touchFocuses.size; i < n; i++) {
 			TouchFocus focus = focuses[i];
 			if (focus.pointer != pointer) continue;
 			if (!touchFocuses.contains(focus, true)) continue; // Touch focus already gone.
+			// Skip ancestor scroll containers when a descendant has claimed the pointer.
+			if (scrollOwner != null && focus.listenerActor != scrollOwner && isAncestor(focus.listenerActor, scrollOwner)) continue;
 			event.setTarget(focus.target);
 			event.setListenerActor(focus.listenerActor);
 			if (focus.listener.handle(event)) event.handle();
@@ -327,6 +334,66 @@ public class Stage extends InputAdapter implements Disposable {
 		boolean handled = event.isHandled();
 		pools.free(event);
 		return handled;
+	}
+
+	/** Returns true if the {@code ancestor} actor is a parent (or grandparent, etc.) of {@code descendant}. */
+	static boolean isAncestor (Actor ancestor, Actor descendant) {
+		Group parent = descendant.getParent();
+		while (parent != null) {
+			if (parent == ancestor) return true;
+			parent = parent.getParent();
+		}
+		return false;
+	}
+
+	/** Called by {@link com.badlogic.gdx.scenes.scene2d.ui.ScrollPane} when it begins panning on a pointer, to claim
+	 * exclusive scroll handling for that pointer. Ancestor ScrollPanes will have their scroll state cancelled and
+	 * their TouchFocus removed until {@link #clearPointerScrollOwner(int, Actor)} is called. */
+	public void setPointerScrollOwner (int pointer, Actor owner) {
+		pointerScrollOwner.put(pointer, owner);
+		// Actively cancel any ancestor ScrollPane's scroll state on this pointer, including TouchFocus, panning and fling.
+		// This ensures no residual state (flingTimer, draggingPointer, etc.) remains on ancestors that could cause
+		// confused scroll direction or lost click events.
+		cancelAncestorScrollPanes(pointer, owner);
+	}
+
+	/** Cancels all scroll-related state for ancestor ScrollPanes of {@code descendant} on the given {@code pointer}.
+	 * Sends a touchFocusCancel touchUp to each ancestor's TouchFocus and resets their panning/fling state. */
+	void cancelAncestorScrollPanes (int pointer, Actor descendant) {
+		if (descendant == null) return;
+		InputEvent event = null;
+		SnapshotArray<TouchFocus> touchFocuses = this.touchFocuses;
+		TouchFocus[] items = touchFocuses.begin();
+		for (int i = 0, n = touchFocuses.size; i < n; i++) {
+			TouchFocus focus = items[i];
+			if (focus.pointer != pointer) continue;
+			Actor listenerActor = focus.listenerActor;
+			if (listenerActor == null || listenerActor == descendant) continue;
+			// Skip if the focus's listenerActor is not an ancestor of descendant.
+			if (!isAncestor(listenerActor, descendant)) continue;
+			// Only cancel TouchFocus that belong to a ScrollPane (check by listenerActor type).
+			if (!(listenerActor instanceof com.badlogic.gdx.scenes.scene2d.ui.ScrollPane)) continue;
+			if (!touchFocuses.removeValue(focus, true)) continue;
+			if (event == null) {
+				event = pools.obtain(InputEvent.class);
+				event.setType(InputEvent.Type.touchUp);
+				event.setStage(this);
+				event.setStageX(Integer.MIN_VALUE);
+				event.setStageY(Integer.MIN_VALUE);
+			}
+			event.setTarget(focus.target);
+			event.setListenerActor(focus.listenerActor);
+			event.setPointer(focus.pointer);
+			event.setButton(focus.button);
+			focus.listener.handle(event);
+		}
+		touchFocuses.end();
+		if (event != null) pools.free(event);
+	}
+
+	/** Clears the scroll owner for a pointer, typically called when the pointer is released. */
+	public void clearPointerScrollOwner (int pointer, Actor owner) {
+		if (pointerScrollOwner.get(pointer) == owner) pointerScrollOwner.remove(pointer);
 	}
 
 	/** Applies a touch up event to the stage and returns true if an actor in the scene {@link Event#handle() handled} the event.
