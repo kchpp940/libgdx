@@ -44,6 +44,7 @@ import com.badlogic.gdx.utils.Json.ReadOnlySerializer;
 import com.badlogic.gdx.utils.JsonValue;
 import com.badlogic.gdx.utils.Null;
 import com.badlogic.gdx.utils.ObjectMap;
+import com.badlogic.gdx.utils.ObjectSet;
 import com.badlogic.gdx.utils.SerializationException;
 import com.badlogic.gdx.utils.reflect.ClassReflection;
 import com.badlogic.gdx.utils.reflect.Method;
@@ -60,6 +61,7 @@ public class Skin implements Disposable {
 	IdentityMap<Class, ObjectMap<String, Object>> resources = new IdentityMap();
 	TextureAtlas atlas;
 	float scale = 1;
+	final ObjectSet<Disposable> ownedResources = new ObjectSet();
 
 	private final ObjectMap<String, Class> jsonClassTags = new ObjectMap(defaultTagClasses.length);
 	{
@@ -72,12 +74,13 @@ public class Skin implements Disposable {
 	}
 
 	/** Creates a skin containing the resources in the specified skin JSON file. If a file in the same directory with a ".atlas"
-	 * extension exists, it is loaded as a {@link TextureAtlas} and the texture regions added to the skin. The atlas is
-	 * automatically disposed when the skin is disposed. */
+	 * extension exists, it is loaded as a {@link TextureAtlas} and the texture regions added to the skin. The atlas is owned by
+	 * the skin and will be disposed when the skin is disposed. */
 	public Skin (FileHandle skinFile) {
 		FileHandle atlasFile = skinFile.sibling(skinFile.nameWithoutExtension() + ".atlas");
 		if (atlasFile.exists()) {
 			atlas = new TextureAtlas(atlasFile);
+			ownedResources.add(atlas);
 			addRegions(atlas);
 		}
 
@@ -85,17 +88,33 @@ public class Skin implements Disposable {
 	}
 
 	/** Creates a skin containing the resources in the specified skin JSON file and the texture regions from the specified atlas.
-	 * The atlas is automatically disposed when the skin is disposed. */
+	 * The atlas is not owned by the skin and will NOT be disposed when the skin is disposed.
+	 * @see #Skin(FileHandle, TextureAtlas, boolean) */
 	public Skin (FileHandle skinFile, TextureAtlas atlas) {
+		this(skinFile, atlas, false);
+	}
+
+	/** Creates a skin containing the resources in the specified skin JSON file and the texture regions from the specified atlas.
+	 * @param ownsAtlas If true, the atlas will be owned by the skin and disposed when {@link #dispose()} is called. */
+	public Skin (FileHandle skinFile, TextureAtlas atlas, boolean ownsAtlas) {
 		this.atlas = atlas;
+		if (ownsAtlas) ownedResources.add(atlas);
 		addRegions(atlas);
 		load(skinFile);
 	}
 
-	/** Creates a skin containing the texture regions from the specified atlas. The atlas is automatically disposed when the skin
-	 * is disposed. */
+	/** Creates a skin containing the texture regions from the specified atlas. The atlas is not owned by the skin and will NOT
+	 * be disposed when the skin is disposed.
+	 * @see #Skin(TextureAtlas, boolean) */
 	public Skin (TextureAtlas atlas) {
+		this(atlas, false);
+	}
+
+	/** Creates a skin containing the texture regions from the specified atlas.
+	 * @param ownsAtlas If true, the atlas will be owned by the skin and disposed when {@link #dispose()} is called. */
+	public Skin (TextureAtlas atlas, boolean ownsAtlas) {
 		this.atlas = atlas;
+		if (ownsAtlas) ownedResources.add(atlas);
 		addRegions(atlas);
 	}
 
@@ -134,6 +153,19 @@ public class Skin implements Disposable {
 			resources.put(type, typeResources);
 		}
 		typeResources.put(name, resource);
+	}
+
+	/** Adds a resource and marks it as owned by this skin, so it will be disposed when {@link #dispose()} is called.
+	 * @see #add(String, Object) */
+	public void addOwned (String name, Object resource) {
+		addOwned(name, resource, resource.getClass());
+	}
+
+	/** Adds a resource and marks it as owned by this skin, so it will be disposed when {@link #dispose()} is called.
+	 * @see #add(String, Object, Class) */
+	public void addOwned (String name, Object resource, Class type) {
+		add(name, resource, type);
+		if (resource instanceof Disposable) ownedResources.add((Disposable)resource);
 	}
 
 	public void remove (String name, Class type) {
@@ -463,13 +495,28 @@ public class Skin implements Disposable {
 		return atlas;
 	}
 
-	/** Disposes the {@link TextureAtlas} and all {@link Disposable} resources in the skin. */
+	/** Disposes all owned {@link Disposable} resources in the skin, including the atlas if it is owned. Resources added via
+	 * {@link #add(String, Object)} are not disposed. Resources added via {@link #addOwned(String, Object)} or created by this
+	 * skin during loading (including the atlas when loaded from a skin JSON file) are disposed. */
 	public void dispose () {
-		if (atlas != null) atlas.dispose();
-		for (ObjectMap<String, Object> entry : resources.values()) {
-			for (Object resource : entry.values())
-				if (resource instanceof Disposable) ((Disposable)resource).dispose();
-		}
+		for (Disposable disposable : ownedResources)
+			disposable.dispose();
+		ownedResources.clear(0);
+	}
+
+	/** Returns true if the resource is owned by this skin and will be disposed when {@link #dispose()} is called. */
+	public boolean isOwned (Object resource) {
+		return resource instanceof Disposable && ownedResources.contains((Disposable)resource);
+	}
+
+	/** Marks a resource as owned by this skin, so it will be disposed when {@link #dispose()} is called. */
+	public void setOwned (Object resource) {
+		if (resource instanceof Disposable) ownedResources.add((Disposable)resource);
+	}
+
+	/** Marks a resource as not owned by this skin. The resource will not be disposed when {@link #dispose()} is called. */
+	public void clearOwned (Object resource) {
+		if (resource instanceof Disposable) ownedResources.remove((Disposable)resource);
 	}
 
 	protected Json getJsonLoader (final FileHandle skinFile) {
@@ -534,9 +581,9 @@ public class Skin implements Disposable {
 					Object object = json.readValue(type, valueEntry);
 					if (object == null) continue;
 					try {
-						add(valueEntry.name, object, addType);
+						skin.addOwned(valueEntry.name, object, addType);
 						if (addType != Drawable.class && ClassReflection.isAssignableFrom(Drawable.class, addType))
-							add(valueEntry.name, object, Drawable.class);
+							skin.addOwned(valueEntry.name, object, Drawable.class);
 					} catch (Exception ex) {
 						throw new SerializationException(
 							"Error reading " + ClassReflection.getSimpleName(type) + ": " + valueEntry.name, ex);
