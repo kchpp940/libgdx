@@ -77,6 +77,7 @@ public class Lwjgl3Application implements Lwjgl3ApplicationBase {
 	private static GLVersion glVersion;
 	private static Callback glDebugCallback;
 	private final Sync sync;
+	private final ObjectMap<String, Lwjgl3WindowGroup> windowGroups = new ObjectMap<String, Lwjgl3WindowGroup>();
 
 	static void initializeGlfw () {
 		if (errorCallback == null) {
@@ -149,6 +150,22 @@ public class Lwjgl3Application implements Lwjgl3ApplicationBase {
 		Lwjgl3Window window = createWindow(config, listener, 0);
 		if (config.glEmulation == Lwjgl3ApplicationConfiguration.GLEmulation.ANGLE_GLES20) postLoadANGLE();
 		windows.add(window);
+
+		if (config.windowGroup != null) {
+			config.windowGroup.addWindow(window);
+			config.windowGroup.setFocusPolicy(config.focusPolicy);
+			config.windowGroup.setCloseWhenMainWindowClosed(config.closeWhenMainWindowClosed);
+			windowGroups.put(config.windowGroup.getName(), config.windowGroup);
+		} else if (config.windowGroupName != null) {
+			Lwjgl3WindowGroup group = getOrCreateWindowGroup(config.windowGroupName);
+			group.setFocusPolicy(config.focusPolicy);
+			group.setCloseWhenMainWindowClosed(config.closeWhenMainWindowClosed);
+			group.addWindow(window);
+		}
+
+		if (config.windowId != null) {
+			window.setWindowId(config.windowId);
+		}
 		try {
 			loop();
 			cleanupWindows();
@@ -172,10 +189,7 @@ public class Lwjgl3Application implements Lwjgl3ApplicationBase {
 			closedWindows.clear();
 			int targetFramerate = -2;
 			for (Lwjgl3Window window : windows) {
-				if (currentWindow != window) {
-					window.makeCurrent();
-					currentWindow = window;
-				}
+				makeGlContextCurrent(window);
 				if (targetFramerate == -2) targetFramerate = window.getConfig().foregroundFPS;
 				synchronized (lifecycleListeners) {
 					haveWindowsRendered |= window.update();
@@ -184,6 +198,7 @@ public class Lwjgl3Application implements Lwjgl3ApplicationBase {
 					closedWindows.add(window);
 				}
 			}
+
 			GLFW.glfwPollEvents();
 
 			boolean shouldRequestRendering;
@@ -216,6 +231,15 @@ public class Lwjgl3Application implements Lwjgl3ApplicationBase {
 					}
 					lifecycleListeners.clear();
 				}
+
+				Lwjgl3WindowGroup group = closedWindow.getWindowGroup();
+				if (group != null) {
+					group.removeWindow(closedWindow);
+					if (group.isEmpty()) {
+						windowGroups.remove(group.getName());
+					}
+				}
+
 				closedWindow.dispose();
 
 				windows.removeValue(closedWindow, false);
@@ -426,7 +450,44 @@ public class Lwjgl3Application implements Lwjgl3ApplicationBase {
 		Lwjgl3ApplicationConfiguration appConfig = Lwjgl3ApplicationConfiguration.copy(this.config);
 		appConfig.setWindowConfiguration(config);
 		if (appConfig.title == null) appConfig.title = listener.getClass().getSimpleName();
-		return createWindow(appConfig, listener, windows.get(0).getWindowHandle());
+
+		final Lwjgl3Window window = createWindow(appConfig, listener, windows.get(0).getWindowHandle());
+
+		final Lwjgl3WindowGroup group = config.windowGroup != null ? config.windowGroup : null;
+		final String groupName = config.windowGroupName;
+		final Lwjgl3Window ownerWindow = config.ownerWindow;
+		final boolean closeWhenMainClosed = config.closeWhenMainWindowClosed;
+		final Lwjgl3FocusPolicy focusPolicy = config.focusPolicy;
+		final String windowId = config.windowId;
+
+		postRunnable(new Runnable() {
+			@Override
+			public void run () {
+				if (windowId != null) {
+					window.setWindowId(windowId);
+				}
+
+				Lwjgl3WindowGroup targetGroup = group;
+				if (targetGroup == null && groupName != null) {
+					targetGroup = getOrCreateWindowGroup(groupName);
+				}
+
+				if (targetGroup != null) {
+					targetGroup.setCloseWhenMainWindowClosed(closeWhenMainClosed);
+					targetGroup.setFocusPolicy(focusPolicy);
+					if (ownerWindow != null) {
+						targetGroup.addWindow(window, ownerWindow);
+					} else {
+						targetGroup.addWindow(window);
+					}
+					if (!windowGroups.containsKey(targetGroup.getName())) {
+						windowGroups.put(targetGroup.getName(), targetGroup);
+					}
+				}
+			}
+		});
+
+		return window;
 	}
 
 	private Lwjgl3Window createWindow (final Lwjgl3ApplicationConfiguration config, ApplicationListener listener,
@@ -678,4 +739,110 @@ public class Lwjgl3Application implements Lwjgl3ApplicationBase {
 		return false;
 	}
 
+	public Lwjgl3WindowGroup createWindowGroup (String name) {
+		if (windowGroups.containsKey(name)) {
+			throw new IllegalArgumentException("Window group with name '" + name + "' already exists.");
+		}
+		Lwjgl3WindowGroup group = new Lwjgl3WindowGroup(name);
+		windowGroups.put(name, group);
+		return group;
+	}
+
+	public Lwjgl3WindowGroup getOrCreateWindowGroup (String name) {
+		Lwjgl3WindowGroup group = windowGroups.get(name);
+		if (group == null) {
+			group = new Lwjgl3WindowGroup(name);
+			windowGroups.put(name, group);
+		}
+		return group;
+	}
+
+	public Lwjgl3WindowGroup getWindowGroup (String name) {
+		return windowGroups.get(name);
+	}
+
+	public void removeWindowGroup (String name) {
+		Lwjgl3WindowGroup group = windowGroups.get(name);
+		if (group != null) {
+			for (Lwjgl3Window window : group.getWindows()) {
+				window.setWindowGroup(null);
+			}
+			windowGroups.remove(name);
+		}
+	}
+
+	public Array<Lwjgl3WindowGroup> getWindowGroups () {
+		return windowGroups.values().toArray();
+	}
+
+	public Lwjgl3Window getWindowById (String windowId) {
+		if (windowId == null) return null;
+		for (Lwjgl3Window window : windows) {
+			if (windowId.equals(window.getWindowId())) {
+				return window;
+			}
+		}
+		return null;
+	}
+
+	public Array<Lwjgl3Window> getWindows () {
+		return new Array<Lwjgl3Window>(windows);
+	}
+
+	public Lwjgl3Window getCurrentWindow () {
+		return currentWindow;
+	}
+
+	public void makeGlContextCurrent (Lwjgl3Window window) {
+		if (window == null) throw new IllegalArgumentException("window cannot be null.");
+		window.makeGlContextCurrent();
+	}
+
+	public void setEventCurrentWindow (Lwjgl3Window window) {
+		if (window == null) throw new IllegalArgumentException("window cannot be null.");
+		if (currentWindow != window) {
+			currentWindow = window;
+			Gdx.input = window.getInput();
+		}
+	}
+
+	public void syncCurrentWindow (Lwjgl3Window window) {
+		if (window == null) throw new IllegalArgumentException("window cannot be null.");
+		if (currentWindow != window) {
+			window.makeCurrent();
+			currentWindow = window;
+		}
+	}
+
+	public void setCurrentWindow (Lwjgl3Window window) {
+		if (window == null) throw new IllegalArgumentException("window cannot be null.");
+		if (!windows.contains(window, true)) {
+			throw new IllegalArgumentException("window is not managed by this application.");
+		}
+		syncCurrentWindow(window);
+	}
+
+	public void addWindowToGroup (String groupName, Lwjgl3Window window) {
+		Lwjgl3WindowGroup group = getOrCreateWindowGroup(groupName);
+		group.addWindow(window);
+	}
+
+	public void addWindowToGroup (String groupName, Lwjgl3Window window, Lwjgl3Window owner) {
+		Lwjgl3WindowGroup group = getOrCreateWindowGroup(groupName);
+		group.addWindow(window, owner);
+	}
+
+	public void removeWindowFromGroup (Lwjgl3Window window) {
+		Lwjgl3WindowGroup group = window.getWindowGroup();
+		if (group != null) {
+			group.removeWindow(window);
+		}
+	}
+
+	public void closeWindowGroup (String groupName) {
+		Lwjgl3WindowGroup group = windowGroups.get(groupName);
+		if (group != null) {
+			group.closeAll();
+		}
+	}
 }

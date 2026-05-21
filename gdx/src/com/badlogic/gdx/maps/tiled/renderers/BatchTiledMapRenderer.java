@@ -50,7 +50,6 @@ import com.badlogic.gdx.maps.tiled.*;
 import com.badlogic.gdx.maps.tiled.tiles.AnimatedTiledMapTile;
 import com.badlogic.gdx.math.Matrix4;
 import com.badlogic.gdx.math.Rectangle;
-import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.Disposable;
 
 public abstract class BatchTiledMapRenderer implements TiledMapRenderer, Disposable {
@@ -67,7 +66,6 @@ public abstract class BatchTiledMapRenderer implements TiledMapRenderer, Disposa
 	protected Rectangle repeatedImageBounds = new Rectangle();
 
 	protected boolean ownsBatch;
-	protected boolean zIndexSorting = false;
 
 	protected float vertices[] = new float[NUM_VERTICES];
 
@@ -89,16 +87,6 @@ public abstract class BatchTiledMapRenderer implements TiledMapRenderer, Disposa
 
 	public Rectangle getViewBounds () {
 		return viewBounds;
-	}
-
-	/** @return whether layers are rendered sorted by z-index */
-	public boolean isZIndexSorting () {
-		return zIndexSorting;
-	}
-
-	/** @param zIndexSorting whether to render layers sorted by z-index instead of natural order */
-	public void setZIndexSorting (boolean zIndexSorting) {
-		this.zIndexSorting = zIndexSorting;
 	}
 
 	public BatchTiledMapRenderer (TiledMap map) {
@@ -144,12 +132,8 @@ public abstract class BatchTiledMapRenderer implements TiledMapRenderer, Disposa
 	@Override
 	public void render () {
 		beginRender();
-		if (zIndexSorting) {
-			renderSortedByZIndex(map.getLayers());
-		} else {
-			for (MapLayer layer : map.getLayers()) {
-				renderMapLayer(layer);
-			}
+		for (MapLayer layer : map.getLayers()) {
+			renderMapLayer(layer);
 		}
 		endRender();
 	}
@@ -157,71 +141,11 @@ public abstract class BatchTiledMapRenderer implements TiledMapRenderer, Disposa
 	@Override
 	public void render (int[] layers) {
 		beginRender();
-		if (zIndexSorting) {
-			Array<MapLayer> layerArray = new Array<MapLayer>();
-			for (int layerIdx : layers) {
-				layerArray.add(map.getLayers().get(layerIdx));
-			}
-			renderSortedByZIndex(layerArray);
-		} else {
-			for (int layerIdx : layers) {
-				MapLayer layer = map.getLayers().get(layerIdx);
-				renderMapLayer(layer);
-			}
+		for (int layerIdx : layers) {
+			MapLayer layer = map.getLayers().get(layerIdx);
+			renderMapLayer(layer);
 		}
 		endRender();
-	}
-
-	/** Renders layers sorted by their z-index.
-	 * @param layers the layers to render */
-	protected void renderSortedByZIndex (Iterable<MapLayer> layers) {
-		Array<MapLayer> sortedLayers = new Array<MapLayer>();
-		for (MapLayer layer : layers) {
-			sortedLayers.add(layer);
-		}
-		sortedLayers.sort(new java.util.Comparator<MapLayer>() {
-			@Override
-			public int compare (MapLayer a, MapLayer b) {
-				return Float.compare(a.getZIndex(), b.getZIndex());
-			}
-		});
-		for (MapLayer layer : sortedLayers) {
-			renderMapLayer(layer);
-		}
-	}
-
-	/** Renders an array of layers sorted by their z-index.
-	 * @param layers the layers to render */
-	protected void renderSortedByZIndex (Array<MapLayer> layers) {
-		Array<MapLayer> sortedLayers = new Array<MapLayer>(layers);
-		sortedLayers.sort(new java.util.Comparator<MapLayer>() {
-			@Override
-			public int compare (MapLayer a, MapLayer b) {
-				return Float.compare(a.getZIndex(), b.getZIndex());
-			}
-		});
-		for (MapLayer layer : sortedLayers) {
-			renderMapLayer(layer);
-		}
-	}
-
-	/** Updates all layer opacity transitions. Should be called once per frame.
-	 * @param deltaSeconds time elapsed since last update in seconds */
-	public void updateTransitions (float deltaSeconds) {
-		updateLayerTransitions(map.getLayers(), deltaSeconds);
-	}
-
-	/** Recursively updates transitions for all layers including group layers.
-	 * @param layers the layers to update
-	 * @param deltaSeconds time elapsed since last update in seconds */
-	protected void updateLayerTransitions (Iterable<MapLayer> layers, float deltaSeconds) {
-		for (MapLayer layer : layers) {
-			layer.updateTransition(deltaSeconds);
-			if (layer instanceof MapGroupLayer) {
-				MapGroupLayer group = (MapGroupLayer)layer;
-				updateLayerTransitions(group.getLayers(), deltaSeconds);
-			}
-		}
 	}
 
 	public void renderMapLayer (MapLayer layer) {
@@ -246,36 +170,14 @@ public abstract class BatchTiledMapRenderer implements TiledMapRenderer, Disposa
 
 	@Override
 	public void renderObjects (MapLayer layer) {
-		final Color batchColor = batch.getColor();
-		final float oldAlpha = batchColor.a;
-		final float combinedOpacity = layer.getOpacity();
-		final Color combinedTint = layer.getCombinedTintColor();
-
-		batch.setColor(combinedTint.r, combinedTint.g, combinedTint.b, oldAlpha * combinedOpacity);
 		for (MapObject object : layer.getObjects()) {
-			if (object.isVisible()) {
-				renderObject(object);
-			}
+			renderObject(object);
 		}
-		batch.setColor(batchColor);
 	}
 
 	@Override
 	public void renderObject (MapObject object) {
 
-	}
-
-	/** Calculates the combined color for rendering a map object, taking into account layer opacity and the object's own color
-	 * and opacity.
-	 *
-	 * @param object the object being rendered
-	 * @param batchColor the current color of the batch
-	 * @return The float color value to use for rendering. */
-	protected float getObjectColor (MapObject object, Color batchColor) {
-		Color objectColor = object.getColor();
-		float objectOpacity = object.getOpacity();
-		return Color.toFloatBits(batchColor.r * objectColor.r, batchColor.g * objectColor.g, batchColor.b * objectColor.b,
-			batchColor.a * objectOpacity);
 	}
 
 	@Override

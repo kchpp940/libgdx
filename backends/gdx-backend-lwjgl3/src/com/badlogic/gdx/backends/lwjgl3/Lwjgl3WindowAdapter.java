@@ -37,4 +37,17 @@ public class Lwjgl3WindowAdapter implements Lwjgl3WindowListener {
 	@Override
 	public void refreshRequested () {
 	}
+
+	@Override
+	public void positionChanged (int x, int y) {
+	}
+
+	@Override
+	public void sizeChanged (int width, int height) {
+	}
+
+	@Override
+	public boolean windowClosing (Lwjgl3Window window) {
+		return true;
+	}
 }
