@@ -41,6 +41,7 @@ import com.badlogic.gdx.scenes.scene2d.utils.ScissorStack;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.Disposable;
 import com.badlogic.gdx.utils.Null;
+import com.badlogic.gdx.utils.Pool.Poolable;
 import com.badlogic.gdx.utils.PoolManager;
 import com.badlogic.gdx.utils.Scaling;
 import com.badlogic.gdx.utils.SnapshotArray;
@@ -72,12 +73,14 @@ public class Stage extends InputAdapter implements Disposable {
 	private boolean ownsBatch;
 	private Group root;
 	private final Vector2 tempCoords = new Vector2();
+	private final Actor[] pointerOverActors = new Actor[20];
+	private final boolean[] pointerTouched = new boolean[20];
+	private final int[] pointerScreenX = new int[20], pointerScreenY = new int[20];
+	private int mouseScreenX, mouseScreenY;
+	private @Null Actor mouseOverActor;
 	private @Null Actor keyboardFocus, scrollFocus;
-	private boolean actionsRequestRendering = true;
-
 	final SnapshotArray<TouchFocus> touchFocuses = new SnapshotArray<>(true, 4, TouchFocus[]::new);
-	private TouchFocusManager touchFocusManager;
-	private InputEventDispatcher eventDispatcher;
+	private boolean actionsRequestRendering = true;
 
 	private ShapeRenderer debugShapes;
 	private boolean debugInvisible, debugAll, debugUnderMouse, debugParentUnderMouse;
@@ -110,14 +113,10 @@ public class Stage extends InputAdapter implements Disposable {
 
 		this.pools.addPool(InputEvent.class, InputEvent::new);
 		this.pools.addPool(FocusEvent.class, FocusEvent::new);
-		this.pools.addPool(TouchFocusManager.TouchFocus.class, TouchFocusManager.TouchFocus::new);
 		this.pools.addPool(TouchFocus.class, TouchFocus::new);
 
 		root = new Group();
 		root.setStage(this);
-
-		touchFocusManager = new TouchFocusManager(this, this.pools, touchFocuses);
-		eventDispatcher = new InputEventDispatcher(this, root, this.pools, touchFocusManager);
 
 		viewport.update(Gdx.graphics.getWidth(), Gdx.graphics.getHeight(), true);
 	}
@@ -196,60 +195,267 @@ public class Stage extends InputAdapter implements Disposable {
 	 * enter and exit events.
 	 * @param delta Time in seconds since the last frame. */
 	public void act (float delta) {
-		eventDispatcher.updateOverActors();
+		// Update over actors. Done in act() because actors may change position, which can fire enter/exit without an input event.
+		for (int pointer = 0, n = pointerOverActors.length; pointer < n; pointer++) {
+			Actor overLast = pointerOverActors[pointer];
+			if (pointerTouched[pointer]) {
+				// Update the over actor for the pointer.
+				pointerOverActors[pointer] = fireEnterAndExit(overLast, pointerScreenX[pointer], pointerScreenY[pointer], pointer);
+			} else if (overLast != null) {
+				// The pointer is gone, exit the over actor for the pointer, if any.
+				pointerOverActors[pointer] = null;
+				fireExit(overLast, pointerScreenX[pointer], pointerScreenY[pointer], pointer);
+			}
+		}
+
+		// Update over actor for the mouse on the desktop.
+		ApplicationType type = Gdx.app.getType();
+		if (type == ApplicationType.Desktop || type == ApplicationType.Applet || type == ApplicationType.WebGL)
+			mouseOverActor = fireEnterAndExit(mouseOverActor, mouseScreenX, mouseScreenY, -1);
+
 		root.act(delta);
+	}
+
+	private @Null Actor fireEnterAndExit (@Null Actor overLast, int screenX, int screenY, int pointer) {
+		// Find the actor under the point.
+		screenToStageCoordinates(tempCoords.set(screenX, screenY));
+		Actor over = hit(tempCoords.x, tempCoords.y, true);
+		if (over == overLast) return overLast;
+
+		// Exit overLast.
+		if (overLast != null) {
+			InputEvent event = pools.obtain(InputEvent.class);
+			event.setType(InputEvent.Type.exit);
+			event.setStage(this);
+			event.setStageX(tempCoords.x);
+			event.setStageY(tempCoords.y);
+			event.setPointer(pointer);
+			event.setRelatedActor(over);
+			overLast.fire(event);
+			pools.free(event);
+		}
+
+		// Enter over.
+		if (over != null) {
+			InputEvent event = pools.obtain(InputEvent.class);
+			event.setType(InputEvent.Type.enter);
+			event.setStage(this);
+			event.setStageX(tempCoords.x);
+			event.setStageY(tempCoords.y);
+			event.setPointer(pointer);
+			event.setRelatedActor(overLast);
+			over.fire(event);
+			pools.free(event);
+		}
+		return over;
+	}
+
+	private void fireExit (Actor actor, int screenX, int screenY, int pointer) {
+		screenToStageCoordinates(tempCoords.set(screenX, screenY));
+		InputEvent event = pools.obtain(InputEvent.class);
+		event.setType(InputEvent.Type.exit);
+		event.setStage(this);
+		event.setStageX(tempCoords.x);
+		event.setStageY(tempCoords.y);
+		event.setPointer(pointer);
+		event.setRelatedActor(actor);
+		actor.fire(event);
+		pools.free(event);
 	}
 
 	/** Applies a touch down event to the stage and returns true if an actor in the scene {@link Event#handle() handled} the
 	 * event. */
 	public boolean touchDown (int screenX, int screenY, int pointer, int button) {
-		return eventDispatcher.dispatchTouchDown(screenX, screenY, pointer, button);
+		if (!isInsideViewport(screenX, screenY)) return false;
+
+		pointerTouched[pointer] = true;
+		pointerScreenX[pointer] = screenX;
+		pointerScreenY[pointer] = screenY;
+
+		screenToStageCoordinates(tempCoords.set(screenX, screenY));
+
+		InputEvent event = pools.obtain(InputEvent.class);
+		event.setType(Type.touchDown);
+		event.setStage(this);
+		event.setStageX(tempCoords.x);
+		event.setStageY(tempCoords.y);
+		event.setPointer(pointer);
+		event.setButton(button);
+
+		Actor target = hit(tempCoords.x, tempCoords.y, true);
+		if (target == null) {
+			if (root.getTouchable() == Touchable.enabled) root.fire(event);
+		} else
+			target.fire(event);
+
+		boolean handled = event.isHandled();
+		pools.free(event);
+		return handled;
 	}
 
 	/** Applies a touch moved event to the stage and returns true if an actor in the scene {@link Event#handle() handled} the
 	 * event. Only {@link InputListener listeners} that returned true for touchDown will receive this event. */
 	public boolean touchDragged (int screenX, int screenY, int pointer) {
-		return eventDispatcher.dispatchTouchDragged(screenX, screenY, pointer);
+		pointerScreenX[pointer] = screenX;
+		pointerScreenY[pointer] = screenY;
+		mouseScreenX = screenX;
+		mouseScreenY = screenY;
+
+		if (touchFocuses.size == 0) return false;
+
+		screenToStageCoordinates(tempCoords.set(screenX, screenY));
+
+		InputEvent event = pools.obtain(InputEvent.class);
+		event.setType(Type.touchDragged);
+		event.setStage(this);
+		event.setStageX(tempCoords.x);
+		event.setStageY(tempCoords.y);
+		event.setPointer(pointer);
+
+		SnapshotArray<TouchFocus> touchFocuses = this.touchFocuses;
+		TouchFocus[] focuses = touchFocuses.begin();
+		for (int i = 0, n = touchFocuses.size; i < n; i++) {
+			TouchFocus focus = focuses[i];
+			if (focus.pointer != pointer) continue;
+			if (!touchFocuses.contains(focus, true)) continue; // Touch focus already gone.
+			event.setTarget(focus.target);
+			event.setListenerActor(focus.listenerActor);
+			if (focus.listener.handle(event)) event.handle();
+		}
+		touchFocuses.end();
+
+		boolean handled = event.isHandled();
+		pools.free(event);
+		return handled;
 	}
 
 	/** Applies a touch up event to the stage and returns true if an actor in the scene {@link Event#handle() handled} the event.
 	 * Only {@link InputListener listeners} that returned true for touchDown will receive this event. */
 	public boolean touchUp (int screenX, int screenY, int pointer, int button) {
-		return eventDispatcher.dispatchTouchUp(screenX, screenY, pointer, button);
+		pointerTouched[pointer] = false;
+		pointerScreenX[pointer] = screenX;
+		pointerScreenY[pointer] = screenY;
+
+		if (touchFocuses.size == 0) return false;
+
+		screenToStageCoordinates(tempCoords.set(screenX, screenY));
+
+		InputEvent event = pools.obtain(InputEvent.class);
+		event.setType(Type.touchUp);
+		event.setStage(this);
+		event.setStageX(tempCoords.x);
+		event.setStageY(tempCoords.y);
+		event.setPointer(pointer);
+		event.setButton(button);
+
+		SnapshotArray<TouchFocus> touchFocuses = this.touchFocuses;
+		TouchFocus[] focuses = touchFocuses.begin();
+		for (int i = 0, n = touchFocuses.size; i < n; i++) {
+			TouchFocus focus = focuses[i];
+			if (focus.pointer != pointer || focus.button != button) continue;
+			if (!touchFocuses.removeValue(focus, true)) continue; // Touch focus already gone.
+			event.setTarget(focus.target);
+			event.setListenerActor(focus.listenerActor);
+			if (focus.listener.handle(event)) event.handle();
+			pools.free(focus);
+		}
+		touchFocuses.end();
+
+		boolean handled = event.isHandled();
+		pools.free(event);
+		return handled;
 	}
 
 	public boolean touchCancelled (int screenX, int screenY, int pointer, int button) {
-		return eventDispatcher.dispatchTouchCancelled(screenX, screenY, pointer, button);
+		cancelTouchFocus();
+		return false;
 	}
 
 	/** Applies a mouse moved event to the stage and returns true if an actor in the scene {@link Event#handle() handled} the
 	 * event. This event only occurs on the desktop. */
 	public boolean mouseMoved (int screenX, int screenY) {
-		return eventDispatcher.dispatchMouseMoved(screenX, screenY);
+		mouseScreenX = screenX;
+		mouseScreenY = screenY;
+
+		if (!isInsideViewport(screenX, screenY)) return false;
+
+		screenToStageCoordinates(tempCoords.set(screenX, screenY));
+
+		InputEvent event = pools.obtain(InputEvent.class);
+		event.setType(Type.mouseMoved);
+		event.setStage(this);
+		event.setStageX(tempCoords.x);
+		event.setStageY(tempCoords.y);
+
+		Actor target = hit(tempCoords.x, tempCoords.y, true);
+		if (target == null) target = root;
+
+		target.fire(event);
+		boolean handled = event.isHandled();
+		pools.free(event);
+		return handled;
 	}
 
 	/** Applies a mouse scroll event to the stage and returns true if an actor in the scene {@link Event#handle() handled} the
 	 * event. This event only occurs on the desktop. */
 	public boolean scrolled (float amountX, float amountY) {
-		return eventDispatcher.dispatchScrolled(scrollFocus, amountX, amountY);
+		Actor target = scrollFocus == null ? root : scrollFocus;
+
+		screenToStageCoordinates(tempCoords.set(mouseScreenX, mouseScreenY));
+
+		InputEvent event = pools.obtain(InputEvent.class);
+		event.setType(InputEvent.Type.scrolled);
+		event.setStage(this);
+		event.setStageX(tempCoords.x);
+		event.setStageY(tempCoords.y);
+		event.setScrollAmountX(amountX);
+		event.setScrollAmountY(amountY);
+		target.fire(event);
+		boolean handled = event.isHandled();
+		pools.free(event);
+		return handled;
 	}
 
 	/** Applies a key down event to the actor that has {@link Stage#setKeyboardFocus(Actor) keyboard focus}, if any, and returns
 	 * true if the event was {@link Event#handle() handled}. */
 	public boolean keyDown (int keyCode) {
-		return eventDispatcher.dispatchKeyDown(keyboardFocus, keyCode);
+		Actor target = keyboardFocus == null ? root : keyboardFocus;
+		InputEvent event = pools.obtain(InputEvent.class);
+		event.setType(InputEvent.Type.keyDown);
+		event.setStage(this);
+		event.setKeyCode(keyCode);
+		target.fire(event);
+		boolean handled = event.isHandled();
+		pools.free(event);
+		return handled;
 	}
 
 	/** Applies a key up event to the actor that has {@link Stage#setKeyboardFocus(Actor) keyboard focus}, if any, and returns true
 	 * if the event was {@link Event#handle() handled}. */
 	public boolean keyUp (int keyCode) {
-		return eventDispatcher.dispatchKeyUp(keyboardFocus, keyCode);
+		Actor target = keyboardFocus == null ? root : keyboardFocus;
+		InputEvent event = pools.obtain(InputEvent.class);
+		event.setType(InputEvent.Type.keyUp);
+		event.setStage(this);
+		event.setKeyCode(keyCode);
+		target.fire(event);
+		boolean handled = event.isHandled();
+		pools.free(event);
+		return handled;
 	}
 
 	/** Applies a key typed event to the actor that has {@link Stage#setKeyboardFocus(Actor) keyboard focus}, if any, and returns
 	 * true if the event was {@link Event#handle() handled}. */
 	public boolean keyTyped (char character) {
-		return eventDispatcher.dispatchKeyTyped(keyboardFocus, character);
+		Actor target = keyboardFocus == null ? root : keyboardFocus;
+		InputEvent event = pools.obtain(InputEvent.class);
+		event.setType(InputEvent.Type.keyTyped);
+		event.setStage(this);
+		event.setCharacter(character);
+		target.fire(event);
+		boolean handled = event.isHandled();
+		pools.free(event);
+		return handled;
 	}
 
 	/** Adds the listener to be notified for all touchDragged and touchUp events for the specified pointer and button. Touch focus
@@ -257,32 +463,96 @@ public class Stage extends InputAdapter implements Disposable {
 	 * touchDown}. The specified actors will be used as the {@link Event#getListenerActor() listener actor} and
 	 * {@link Event#getTarget() target} for the touchDragged and touchUp events. */
 	public void addTouchFocus (EventListener listener, Actor listenerActor, Actor target, int pointer, int button) {
-		touchFocusManager.addTouchFocus(listener, listenerActor, target, pointer, button);
+		TouchFocus focus = pools.obtain(TouchFocus.class);
+		focus.listenerActor = listenerActor;
+		focus.target = target;
+		focus.listener = listener;
+		focus.pointer = pointer;
+		focus.button = button;
+		touchFocuses.add(focus);
 	}
 
 	/** Removes touch focus for the specified listener, pointer, and button. Note the listener will not receive a touchUp event
 	 * when this method is used. */
 	public void removeTouchFocus (EventListener listener, Actor listenerActor, Actor target, int pointer, int button) {
-		touchFocusManager.removeTouchFocus(listener, listenerActor, target, pointer, button);
+		SnapshotArray<TouchFocus> touchFocuses = this.touchFocuses;
+		for (int i = touchFocuses.size - 1; i >= 0; i--) {
+			TouchFocus focus = touchFocuses.get(i);
+			if (focus.listener == listener && focus.listenerActor == listenerActor && focus.target == target
+				&& focus.pointer == pointer && focus.button == button) {
+				touchFocuses.removeIndex(i);
+				pools.free(focus);
+			}
+		}
 	}
 
 	/** Cancels touch focus for all listeners with the specified listener actor.
 	 * @see #cancelTouchFocus() */
 	public void cancelTouchFocus (Actor listenerActor) {
-		touchFocusManager.cancel(listenerActor);
+		// Cancel all current touch focuses for the specified listener, allowing for concurrent modification, and never cancel the
+		// same focus twice.
+		InputEvent event = null;
+		SnapshotArray<TouchFocus> touchFocuses = this.touchFocuses;
+		TouchFocus[] items = touchFocuses.begin();
+		for (int i = 0, n = touchFocuses.size; i < n; i++) {
+			TouchFocus focus = items[i];
+			if (focus.listenerActor != listenerActor) continue;
+			if (!touchFocuses.removeValue(focus, true)) continue; // Touch focus already gone.
+
+			if (event == null) {
+				event = pools.obtain(InputEvent.class);
+				event.setType(InputEvent.Type.touchUp);
+				event.setStage(this);
+				event.setStageX(Integer.MIN_VALUE);
+				event.setStageY(Integer.MIN_VALUE);
+			}
+
+			event.setTarget(focus.target);
+			event.setListenerActor(focus.listenerActor);
+			event.setPointer(focus.pointer);
+			event.setButton(focus.button);
+			focus.listener.handle(event);
+			// Cannot return TouchFocus to pool, as it may still be in use (eg if cancelTouchFocus is called from touchDragged).
+		}
+		touchFocuses.end();
+
+		if (event != null) pools.free(event);
 	}
 
 	/** Removes all touch focus listeners, sending a touchUp event to each listener. Listeners typically expect to receive a
 	 * touchUp event when they have touch focus. The location of the touchUp is {@link Integer#MIN_VALUE}. Listeners can use
 	 * {@link InputEvent#isTouchFocusCancel()} to ignore this event if needed. */
 	public void cancelTouchFocus () {
-		touchFocusManager.cancelAll();
+		cancelTouchFocusExcept(null, null);
 	}
 
 	/** Cancels touch focus for all listeners except the specified listener.
 	 * @see #cancelTouchFocus() */
 	public void cancelTouchFocusExcept (@Null EventListener exceptListener, @Null Actor exceptActor) {
-		touchFocusManager.cancelAllExcept(exceptListener, exceptActor);
+		InputEvent event = pools.obtain(InputEvent.class);
+		event.setType(InputEvent.Type.touchUp);
+		event.setStage(this);
+		event.setStageX(Integer.MIN_VALUE);
+		event.setStageY(Integer.MIN_VALUE);
+
+		// Cancel all current touch focuses except for the specified listener, allowing for concurrent modification, and never
+		// cancel the same focus twice.
+		SnapshotArray<TouchFocus> touchFocuses = this.touchFocuses;
+		TouchFocus[] items = touchFocuses.begin();
+		for (int i = 0, n = touchFocuses.size; i < n; i++) {
+			TouchFocus focus = items[i];
+			if (focus.listener == exceptListener && focus.listenerActor == exceptActor) continue;
+			if (!touchFocuses.removeValue(focus, true)) continue; // Touch focus already gone.
+			event.setTarget(focus.target);
+			event.setListenerActor(focus.listenerActor);
+			event.setPointer(focus.pointer);
+			event.setButton(focus.button);
+			focus.listener.handle(event);
+			// Cannot return TouchFocus to pool, as it may still be in use (eg if cancelTouchFocus is called from touchDragged).
+		}
+		touchFocuses.end();
+
+		pools.free(event);
 	}
 
 	/** Adds an actor to the root of the stage.
@@ -331,7 +601,17 @@ public class Stage extends InputAdapter implements Disposable {
 	 * <p>
 	 * The default implementation fires an {@link InputEvent.Type#exit} event if a pointer had entered the actor. */
 	protected void actorRemoved (Actor actor) {
-		eventDispatcher.actorRemoved(actor);
+		for (int pointer = 0, n = pointerOverActors.length; pointer < n; pointer++) {
+			if (actor == pointerOverActors[pointer]) {
+				pointerOverActors[pointer] = null;
+				fireExit(actor, pointerScreenX[pointer], pointerScreenY[pointer], pointer);
+			}
+		}
+
+		if (actor == mouseOverActor) {
+			mouseOverActor = null;
+			fireExit(actor, mouseScreenX, mouseScreenY, -1);
+		}
 	}
 
 	/** Removes the root's children, actions, and listeners. */
@@ -590,11 +870,6 @@ public class Stage extends InputAdapter implements Disposable {
 		if (debugShapes != null) debugShapes.dispose();
 	}
 
-	/** Returns the touch focus manager for this stage. */
-	public TouchFocusManager getTouchFocusManager () {
-		return touchFocusManager;
-	}
-
 	/** Check if screen coordinates are inside the viewport's screen area. */
 	protected boolean isInsideViewport (int screenX, int screenY) {
 		int x0 = viewport.getScreenX();
@@ -605,8 +880,17 @@ public class Stage extends InputAdapter implements Disposable {
 		return screenX >= x0 && screenX < x1 && screenY >= y0 && screenY < y1;
 	}
 
-	/** @deprecated Use {@link TouchFocusManager.TouchFocus} instead. Kept for backward compatibility. */
-	@Deprecated
-	public static final class TouchFocus extends TouchFocusManager.TouchFocus {
+	/** Internal class for managing touch focus. Public only for GWT.
+	 * @author Nathan Sweet */
+	public static final class TouchFocus implements Poolable {
+		EventListener listener;
+		Actor listenerActor, target;
+		int pointer, button;
+
+		public void reset () {
+			listenerActor = null;
+			listener = null;
+			target = null;
+		}
 	}
 }

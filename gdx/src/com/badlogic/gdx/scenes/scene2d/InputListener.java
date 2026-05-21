@@ -48,25 +48,6 @@ public class InputListener implements EventListener {
 		if (!(e instanceof InputEvent)) return false;
 		InputEvent event = (InputEvent)e;
 
-		if (isKeyEvent(event)) return handleKeyEvent(event);
-		if (event.isCancelled()) return handleCancelledEvent(event);
-
-		event.toCoordinates(event.getListenerActor(), tmpCoords);
-		return handlePositionedEvent(event, tmpCoords);
-	}
-
-	private boolean isKeyEvent (InputEvent event) {
-		switch (event.getType()) {
-		case keyDown:
-		case keyUp:
-		case keyTyped:
-			return true;
-		default:
-			return false;
-		}
-	}
-
-	private boolean handleKeyEvent (InputEvent event) {
 		switch (event.getType()) {
 		case keyDown:
 			return keyDown(event, event.getKeyCode());
@@ -74,55 +55,36 @@ public class InputListener implements EventListener {
 			return keyUp(event, event.getKeyCode());
 		case keyTyped:
 			return keyTyped(event, event.getCharacter());
-		default:
-			return false;
 		}
-	}
 
-	private boolean handleCancelledEvent (InputEvent event) {
-		if (event.getType() == InputEvent.Type.touchUp) {
-			cancelled();
-			return true;
-		}
-		return false;
-	}
+		event.toCoordinates(event.getListenerActor(), tmpCoords);
 
-	private boolean handlePositionedEvent (InputEvent event, Vector2 coords) {
 		switch (event.getType()) {
 		case touchDown:
-			return handleTouchDown(event, coords);
+			boolean handled = touchDown(event, tmpCoords.x, tmpCoords.y, event.getPointer(), event.getButton());
+			if (handled && event.getTouchFocus()) {
+				event.getStage().addTouchFocus(this, event.getListenerActor(), event.getTarget(), event.getPointer(),
+					event.getButton());
+			}
+			return handled;
 		case touchUp:
-			touchUp(event, coords.x, coords.y, event.getPointer(), event.getButton());
+			touchUp(event, tmpCoords.x, tmpCoords.y, event.getPointer(), event.getButton());
 			return true;
 		case touchDragged:
-			touchDragged(event, coords.x, coords.y, event.getPointer());
+			touchDragged(event, tmpCoords.x, tmpCoords.y, event.getPointer());
 			return true;
 		case mouseMoved:
-			return mouseMoved(event, coords.x, coords.y);
+			return mouseMoved(event, tmpCoords.x, tmpCoords.y);
 		case scrolled:
-			return scrolled(event, coords.x, coords.y, event.getScrollAmountX(), event.getScrollAmountY());
+			return scrolled(event, tmpCoords.x, tmpCoords.y, event.getScrollAmountX(), event.getScrollAmountY());
 		case enter:
-			enter(event, coords.x, coords.y, event.getPointer(), event.getRelatedActor());
+			enter(event, tmpCoords.x, tmpCoords.y, event.getPointer(), event.getRelatedActor());
 			return false;
 		case exit:
-			exit(event, coords.x, coords.y, event.getPointer(), event.getRelatedActor());
-			return false;
-		default:
+			exit(event, tmpCoords.x, tmpCoords.y, event.getPointer(), event.getRelatedActor());
 			return false;
 		}
-	}
-
-	private boolean handleTouchDown (InputEvent event, Vector2 coords) {
-		boolean handled = touchDown(event, coords.x, coords.y, event.getPointer(), event.getButton());
-		if (handled && event.getTouchFocus()) {
-			event.getStage().addTouchFocus(this, event.getListenerActor(), event.getTarget(), event.getPointer(),
-				event.getButton());
-		}
-		return handled;
-	}
-
-	/** Called when a touch up event is cancelled due to touch focus cancellation. Subclasses can override to handle cleanup. */
-	protected void cancelled () {
+		return false;
 	}
 
 	/** Called when a mouse button or a finger touch goes down on the actor. If true is returned, this listener will have

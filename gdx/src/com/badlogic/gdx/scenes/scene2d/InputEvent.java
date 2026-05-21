@@ -29,13 +29,11 @@ public class InputEvent extends Event {
 	private char character;
 	private @Null Actor relatedActor;
 	private boolean touchFocus = true;
-	private boolean cancelled;
 
 	public void reset () {
 		super.reset();
 		relatedActor = null;
 		button = -1;
-		cancelled = false;
 	}
 
 	/** The stage x coordinate where the event occurred. Valid for: touchDown, touchDragged, touchUp, mouseMoved, enter, and
@@ -144,17 +142,7 @@ public class InputEvent extends Event {
 
 	/** Returns true if this event is a touchUp triggered by {@link Stage#cancelTouchFocus()}. */
 	public boolean isTouchFocusCancel () {
-		return cancelled || stageX == Integer.MIN_VALUE || stageY == Integer.MIN_VALUE;
-	}
-
-	/** Marks this input event as cancelled. This is used for touch focus cancellation events. */
-	public void setCancelled (boolean cancelled) {
-		this.cancelled = cancelled;
-	}
-
-	/** Returns true if this input event has been marked as cancelled. */
-	public boolean isCancelled () {
-		return cancelled;
+		return stageX == Integer.MIN_VALUE || stageY == Integer.MIN_VALUE;
 	}
 
 	/** If false, {@link InputListener#handle(Event)} will not add the listener to the stage's touch focus when a touch down event

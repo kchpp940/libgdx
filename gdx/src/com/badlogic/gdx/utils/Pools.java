@@ -22,9 +22,7 @@ import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.badlogic.gdx.graphics.g2d.GlyphLayout.GlyphRun;
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.scenes.scene2d.InputEvent;
-import com.badlogic.gdx.scenes.scene2d.Stage;
 import com.badlogic.gdx.scenes.scene2d.Stage.TouchFocus;
-import com.badlogic.gdx.scenes.scene2d.TouchFocusManager;
 import com.badlogic.gdx.scenes.scene2d.actions.*;
 import com.badlogic.gdx.scenes.scene2d.ui.Table.DebugRect;
 import com.badlogic.gdx.scenes.scene2d.utils.ChangeListener.ChangeEvent;
@@ -51,7 +49,6 @@ public class Pools {
 		set(InputEvent::new);
 		set(Rectangle::new);
 		set(TouchFocus::new);
-		set(TouchFocusManager.TouchFocus::new);
 
 		// Actions
 		set(AddAction::new);

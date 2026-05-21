@@ -110,11 +110,6 @@ public class ClickListener extends InputListener {
 		pressed = false;
 	}
 
-	/** Called when a touch up event is cancelled due to touch focus cancellation. */
-	protected void cancelled () {
-		cancel();
-	}
-
 	public void clicked (InputEvent event, float x, float y) {
 	}
 

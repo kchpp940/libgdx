@@ -413,7 +413,7 @@ public class Lwjgl3Graphics extends AbstractGraphics implements Disposable {
 
 	@Override
 	public boolean setFullscreenMode (DisplayMode displayMode) {
-		window.getInput().resetPollingStates();
+		window.getInputStateManager().resetPollingStates();
 		Lwjgl3DisplayMode newMode = (Lwjgl3DisplayMode)displayMode;
 		if (isFullscreen()) {
 			Lwjgl3DisplayMode currentMode = (Lwjgl3DisplayMode)getDisplayMode();
@@ -450,7 +450,7 @@ public class Lwjgl3Graphics extends AbstractGraphics implements Disposable {
 
 	@Override
 	public boolean setWindowedMode (int width, int height) {
-		window.getInput().resetPollingStates();
+		window.getInputStateManager().resetPollingStates();
 		if (!isFullscreen()) {
 			GridPoint2 newPos = null;
 			boolean centerWindow = false;

@@ -58,10 +58,9 @@ import com.badlogic.gdx.utils.GdxRuntimeException;
 import com.badlogic.gdx.utils.ObjectMap;
 import com.badlogic.gdx.utils.SharedLibraryLoader;
 
-public class Lwjgl3Application implements Lwjgl3ApplicationBase {
+public class Lwjgl3Application implements Lwjgl3ApplicationBase, MainLoopCoordinator.RunnableExecutor {
 	private final Lwjgl3ApplicationConfiguration config;
 	final Array<Lwjgl3Window> windows = new Array<Lwjgl3Window>();
-	private volatile Lwjgl3Window currentWindow;
 	private Lwjgl3Audio audio;
 	private final Files files;
 	private final Net net;
@@ -69,14 +68,18 @@ public class Lwjgl3Application implements Lwjgl3ApplicationBase {
 	private final Lwjgl3Clipboard clipboard;
 	private int logLevel = LOG_INFO;
 	private ApplicationLogger applicationLogger;
-	private volatile boolean running = true;
 	private final Array<Runnable> runnables = new Array<Runnable>();
 	private final Array<Runnable> executedRunnables = new Array<Runnable>();
 	private final Array<LifecycleListener> lifecycleListeners = new Array<LifecycleListener>();
 	private static GLFWErrorCallback errorCallback;
 	private static GLVersion glVersion;
 	private static Callback glDebugCallback;
-	private final Sync sync;
+
+	private GLContextManager contextManager;
+	private WindowLifecycleManager lifecycleManager;
+	private ResourceCleanupManager cleanupManager;
+	private MainLoopCoordinator mainLoop;
+	private Sync sync;
 
 	static void initializeGlfw () {
 		if (errorCallback == null) {
@@ -146,128 +149,56 @@ public class Lwjgl3Application implements Lwjgl3ApplicationBase {
 
 		this.sync = new Sync();
 
+		initializeManagers();
+
 		Lwjgl3Window window = createWindow(config, listener, 0);
 		if (config.glEmulation == Lwjgl3ApplicationConfiguration.GLEmulation.ANGLE_GLES20) postLoadANGLE();
 		windows.add(window);
 		try {
-			loop();
-			cleanupWindows();
+			mainLoop.runLoop();
+			cleanupManager.cleanupAllWindows();
 		} catch (Throwable t) {
 			if (t instanceof RuntimeException)
 				throw (RuntimeException)t;
 			else
 				throw new GdxRuntimeException(t);
 		} finally {
-			cleanup();
+			cleanupManager.cleanupGlobalResources();
 		}
 	}
 
-	protected void loop () {
-		Array<Lwjgl3Window> closedWindows = new Array<Lwjgl3Window>();
-		while (running && windows.size > 0) {
-			// FIXME put it on a separate thread
-			audio.update();
-
-			boolean haveWindowsRendered = false;
-			closedWindows.clear();
-			int targetFramerate = -2;
-			for (Lwjgl3Window window : windows) {
-				if (currentWindow != window) {
-					window.makeCurrent();
-					currentWindow = window;
-				}
-				if (targetFramerate == -2) targetFramerate = window.getConfig().foregroundFPS;
-				synchronized (lifecycleListeners) {
-					haveWindowsRendered |= window.update();
-				}
-				if (window.shouldClose()) {
-					closedWindows.add(window);
-				}
-			}
-			GLFW.glfwPollEvents();
-
-			boolean shouldRequestRendering;
-			synchronized (runnables) {
-				shouldRequestRendering = runnables.size > 0;
-				executedRunnables.clear();
-				executedRunnables.addAll(runnables);
-				runnables.clear();
-			}
-			for (Runnable runnable : executedRunnables) {
-				runnable.run();
-			}
-			if (shouldRequestRendering) {
-				// Must follow Runnables execution so changes done by Runnables are reflected
-				// in the following render.
-				for (Lwjgl3Window window : windows) {
-					if (!window.getGraphics().isContinuousRendering()) window.requestRendering();
-				}
-			}
-
-			for (Lwjgl3Window closedWindow : closedWindows) {
-				if (windows.size == 1) {
-					// Lifecycle listener methods have to be called before ApplicationListener methods. The
-					// application will be disposed when _all_ windows have been disposed, which is the case,
-					// when there is only 1 window left, which is in the process of being disposed.
-					for (int i = lifecycleListeners.size - 1; i >= 0; i--) {
-						LifecycleListener l = lifecycleListeners.get(i);
-						l.pause();
-						l.dispose();
-					}
-					lifecycleListeners.clear();
-				}
-				closedWindow.dispose();
-
-				windows.removeValue(closedWindow, false);
-			}
-
-			if (!haveWindowsRendered) {
-				// Sleep a few milliseconds in case no rendering was requested
-				// with continuous rendering disabled.
-				try {
-					Thread.sleep(1000 / config.idleFPS);
-				} catch (InterruptedException e) {
-					// ignore
-				}
-			} else if (targetFramerate > 0) {
-				sync.sync(targetFramerate); // sleep as needed to meet the target framerate
-			}
-		}
+	private void initializeManagers () {
+		contextManager = new GLContextManager(windows);
+		lifecycleManager = new WindowLifecycleManager(windows, lifecycleListeners);
+		cleanupManager = new ResourceCleanupManager(lifecycleListeners, windows, audio);
+		cleanupManager.setErrorCallback(errorCallback);
+		cleanupManager.setGlDebugCallback(glDebugCallback);
+		mainLoop = new MainLoopCoordinator(audio, contextManager, lifecycleManager, cleanupManager, this, sync, config);
 	}
 
-	protected void cleanupWindows () {
-		synchronized (lifecycleListeners) {
-			for (LifecycleListener lifecycleListener : lifecycleListeners) {
-				lifecycleListener.pause();
-				lifecycleListener.dispose();
-			}
+	@Override
+	public boolean executePendingRunnables () {
+		boolean shouldRequestRendering;
+		synchronized (runnables) {
+			shouldRequestRendering = runnables.size > 0;
+			executedRunnables.clear();
+			executedRunnables.addAll(runnables);
+			runnables.clear();
 		}
-		for (Lwjgl3Window window : windows) {
-			window.dispose();
+		for (Runnable runnable : executedRunnables) {
+			runnable.run();
 		}
-		windows.clear();
-	}
-
-	protected void cleanup () {
-		Lwjgl3Cursor.disposeSystemCursors();
-		audio.dispose();
-		errorCallback.free();
-		errorCallback = null;
-		if (glDebugCallback != null) {
-			glDebugCallback.free();
-			glDebugCallback = null;
-		}
-		GLFW.glfwTerminate();
+		return shouldRequestRendering;
 	}
 
 	@Override
 	public ApplicationListener getApplicationListener () {
-		return currentWindow.getListener();
+		return contextManager.getCurrentWindow().getListener();
 	}
 
 	@Override
 	public Graphics getGraphics () {
-		return currentWindow.getGraphics();
+		return contextManager.getCurrentWindow().getGraphics();
 	}
 
 	@Override
@@ -277,7 +208,7 @@ public class Lwjgl3Application implements Lwjgl3ApplicationBase {
 
 	@Override
 	public Input getInput () {
-		return currentWindow.getInput();
+		return contextManager.getCurrentWindow().getInput();
 	}
 
 	@Override
@@ -386,7 +317,9 @@ public class Lwjgl3Application implements Lwjgl3ApplicationBase {
 
 	@Override
 	public void exit () {
-		running = false;
+		if (mainLoop != null) {
+			mainLoop.stop();
+		}
 	}
 
 	@Override
@@ -459,10 +392,8 @@ public class Lwjgl3Application implements Lwjgl3ApplicationBase {
 			GLFW.glfwSwapBuffers(windowHandle);
 		}
 
-		if (currentWindow != null) {
-			// the call above to createGlfwWindow switches the OpenGL context to the newly created window,
-			// ensure that the invariant "currentWindow is the window with the current active OpenGL context" holds
-			currentWindow.makeCurrent();
+		if (contextManager != null && contextManager.getCurrentWindow() != null) {
+			contextManager.switchContext(contextManager.getCurrentWindow());
 		}
 	}
 
