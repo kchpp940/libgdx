@@ -165,21 +165,13 @@ public class DefaultLwjgl3Input extends AbstractInput implements Lwjgl3Input {
 	@Override
 	public void resetPollingStates () {
 		justTouched = false;
-		mousePressed = 0;
-		lastCharacter = 0;
 		keyJustPressed = false;
-		pressedKeyCount = 0;
-		for (int i = 0; i < pressedKeys.length; i++) {
-			pressedKeys[i] = false;
-		}
 		for (int i = 0; i < justPressedKeys.length; i++) {
 			justPressedKeys[i] = false;
 		}
 		for (int i = 0; i < justPressedButtons.length; i++) {
 			justPressedButtons[i] = false;
 		}
-		deltaX = 0;
-		deltaY = 0;
 		eventQueue.drain(null);
 	}
 
@@ -619,12 +611,6 @@ public class DefaultLwjgl3Input extends AbstractInput implements Lwjgl3Input {
 
 	@Override
 	public void dispose () {
-		resetPollingStates();
-		GLFW.glfwSetKeyCallback(window.getWindowHandle(), null);
-		GLFW.glfwSetCharCallback(window.getWindowHandle(), null);
-		GLFW.glfwSetScrollCallback(window.getWindowHandle(), null);
-		GLFW.glfwSetCursorPosCallback(window.getWindowHandle(), null);
-		GLFW.glfwSetMouseButtonCallback(window.getWindowHandle(), null);
 		keyCallback.free();
 		charCallback.free();
 		scrollCallback.free();

@@ -62,18 +62,6 @@ public class MockAudio implements Lwjgl3Audio {
 	}
 
 	@Override
-	public void setCurrentWindowContext (long windowHandle) {
-	}
-
-	@Override
-	public void clearCurrentWindowContext () {
-	}
-
-	@Override
-	public void disposeWindow (long windowHandle) {
-	}
-
-	@Override
 	public void dispose () {
 	}
 }

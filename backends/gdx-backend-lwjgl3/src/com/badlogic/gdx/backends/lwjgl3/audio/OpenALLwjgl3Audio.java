@@ -71,11 +71,6 @@ public class OpenALLwjgl3Audio implements Lwjgl3Audio {
 	long context;
 	boolean noDevice = false;
 
-	private final LongMap<IntArray> sourcesByWindow = new LongMap<>();
-	private final IntMap<Long> sourceToWindow = new IntMap<>();
-	private final LongMap<Array<OpenALMusic>> musicByWindow = new LongMap<>();
-	private long currentWindowHandle = -1;
-
 	public OpenALLwjgl3Audio () {
 		this(16, 9, 512);
 	}
@@ -181,16 +176,6 @@ public class OpenALLwjgl3Audio implements Lwjgl3Audio {
 		recentSounds = new OpenALSound[simultaneousSources];
 	}
 
-	@Override
-	public void setCurrentWindowContext (long windowHandle) {
-		this.currentWindowHandle = windowHandle;
-	}
-
-	@Override
-	public void clearCurrentWindowContext () {
-		this.currentWindowHandle = -1;
-	}
-
 	public void registerSound (String extension, BiFunction<OpenALLwjgl3Audio, FileHandle, OpenALSound> soundSupplier) {
 		if (extension == null) throw new IllegalArgumentException("extension cannot be null.");
 		if (soundSupplier == null) throw new IllegalArgumentException("soundClass cannot be null.");
@@ -224,16 +209,7 @@ public class OpenALLwjgl3Audio implements Lwjgl3Audio {
 		BiFunction<OpenALLwjgl3Audio, FileHandle, OpenALMusic> musicSupplier = extensionToMusicClass
 			.get(file.extension().toLowerCase());
 		if (musicSupplier == null) throw new GdxRuntimeException("Unknown file extension for music: " + file);
-		OpenALMusic music = musicSupplier.apply(this, file);
-		if (currentWindowHandle != -1) {
-			Array<OpenALMusic> windowMusic = musicByWindow.get(currentWindowHandle);
-			if (windowMusic == null) {
-				windowMusic = new Array<>(false, 1, OpenALMusic[]::new);
-				musicByWindow.put(currentWindowHandle, windowMusic);
-			}
-			windowMusic.add(music);
-		}
-		return music;
+		return musicSupplier.apply(this, file);
 	}
 
 	@Override
@@ -276,16 +252,6 @@ public class OpenALLwjgl3Audio implements Lwjgl3Audio {
 				AL10.alSourcef(sourceId, AL10.AL_PITCH, 1);
 				AL10.alSource3f(sourceId, AL10.AL_POSITION, 0, 0, 1f);
 				AL10.alSourcei(sourceId, SOFTDirectChannels.AL_DIRECT_CHANNELS_SOFT, SOFTDirectChannelsRemix.AL_REMIX_UNMATCHED_SOFT);
-
-				if (currentWindowHandle != -1) {
-					IntArray windowSources = sourcesByWindow.get(currentWindowHandle);
-					if (windowSources == null) {
-						windowSources = new IntArray();
-						sourcesByWindow.put(currentWindowHandle, windowSources);
-					}
-					windowSources.add(sourceId);
-					sourceToWindow.put(sourceId, currentWindowHandle);
-				}
 				return sourceId;
 			}
 		}
@@ -298,13 +264,6 @@ public class OpenALLwjgl3Audio implements Lwjgl3Audio {
 		alSourcei(sourceID, AL_BUFFER, 0);
 		Long soundId = sourceToSoundId.remove(sourceID);
 		if (soundId != null) soundIdToSource.remove(soundId);
-		Long window = sourceToWindow.remove(sourceID);
-		if (window != null) {
-			IntArray windowSources = sourcesByWindow.get(window);
-			if (windowSources != null) {
-				windowSources.removeValue(sourceID);
-			}
-		}
 		idleSources.add(sourceID);
 	}
 
@@ -356,41 +315,6 @@ public class OpenALLwjgl3Audio implements Lwjgl3Audio {
 		if (noDevice) return;
 		for (int i = 0; i < music.size; i++)
 			music.items[i].update();
-	}
-
-	private void stopMusic () {
-		if (noDevice) return;
-		for (int i = 0; i < music.size; i++) {
-			OpenALMusic m = music.items[i];
-			if (m != null) m.stop();
-		}
-	}
-
-	@Override
-	public void disposeWindow (long windowHandle) {
-		if (noDevice) return;
-
-		Array<OpenALMusic> windowMusic = musicByWindow.remove(windowHandle);
-		if (windowMusic != null) {
-			for (int i = 0; i < windowMusic.size; i++) {
-				OpenALMusic m = windowMusic.get(i);
-				if (m != null) m.stop();
-			}
-		}
-
-		IntArray windowSources = sourcesByWindow.remove(windowHandle);
-		if (windowSources != null) {
-			for (int i = 0; i < windowSources.size; i++) {
-				int sourceID = windowSources.get(i);
-				sourceToWindow.remove(sourceID);
-				int state = alGetSourcei(sourceID, AL_SOURCE_STATE);
-				if (state != AL_STOPPED) alSourceStop(sourceID);
-				alSourcei(sourceID, AL_BUFFER, 0);
-				Long soundId = sourceToSoundId.remove(sourceID);
-				if (soundId != null) soundIdToSource.remove(soundId);
-				idleSources.add(sourceID);
-			}
-		}
 	}
 
 	public long getSoundId (int sourceId) {
@@ -446,10 +370,6 @@ public class OpenALLwjgl3Audio implements Lwjgl3Audio {
 	public void dispose () {
 		if (noDevice) return;
 		observerThread.interrupt();
-		stopMusic();
-		musicByWindow.clear();
-		sourcesByWindow.clear();
-		sourceToWindow.clear();
 		for (int i = 0, n = allSources.size; i < n; i++) {
 			int sourceID = allSources.get(i);
 			int state = alGetSourcei(sourceID, AL_SOURCE_STATE);

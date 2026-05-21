@@ -29,6 +29,8 @@ import com.badlogic.gdx.scenes.scene2d.utils.ArraySelection;
 import com.badlogic.gdx.scenes.scene2d.utils.ChangeListener.ChangeEvent;
 import com.badlogic.gdx.scenes.scene2d.utils.Cullable;
 import com.badlogic.gdx.scenes.scene2d.utils.Drawable;
+import com.badlogic.gdx.scenes.scene2d.utils.FocusStyle;
+import com.badlogic.gdx.scenes.scene2d.utils.Focusable;
 import com.badlogic.gdx.scenes.scene2d.utils.UIUtils;
 import com.badlogic.gdx.utils.Align;
 import com.badlogic.gdx.utils.Array;
@@ -43,7 +45,7 @@ import com.badlogic.gdx.utils.Pool;
  * The preferred size of the list is determined by the text bounds of the items and the size of the {@link ListStyle#selection}.
  * @author mzechner
  * @author Nathan Sweet */
-public class List<T> extends Widget implements Cullable, Styleable<List.ListStyle> {
+public class List<T> extends Widget implements Cullable, Styleable<List.ListStyle>, Focusable {
 	ListStyle style;
 	final Array<T> items = new Array();
 	ArraySelection<T> selection = new ArraySelection(items);
@@ -54,6 +56,7 @@ public class List<T> extends Widget implements Cullable, Styleable<List.ListStyl
 	int pressedIndex = -1, overIndex = -1;
 	private InputListener keyListener;
 	boolean typeToSelect;
+	private @Null FocusStyle focusStyle;
 
 	public List (Skin skin) {
 		this(skin.get(ListStyle.class));
@@ -411,6 +414,16 @@ public class List<T> extends Widget implements Cullable, Styleable<List.ListStyl
 	 * @see #setCullingArea(Rectangle) */
 	public Rectangle getCullingArea () {
 		return cullingArea;
+	}
+
+	@Override
+	public @Null FocusStyle getFocusStyle () {
+		return focusStyle;
+	}
+
+	@Override
+	public void setFocusStyle (@Null FocusStyle focusStyle) {
+		this.focusStyle = focusStyle;
 	}
 
 	/** Sets the horizontal alignment of the list items.

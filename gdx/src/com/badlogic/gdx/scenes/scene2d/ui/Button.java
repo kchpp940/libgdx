@@ -17,15 +17,19 @@
 package com.badlogic.gdx.scenes.scene2d.ui;
 
 import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.Input.Keys;
 import com.badlogic.gdx.graphics.g2d.Batch;
 import com.badlogic.gdx.scenes.scene2d.Actor;
 import com.badlogic.gdx.scenes.scene2d.InputEvent;
+import com.badlogic.gdx.scenes.scene2d.InputListener;
 import com.badlogic.gdx.scenes.scene2d.Stage;
 import com.badlogic.gdx.scenes.scene2d.Touchable;
 import com.badlogic.gdx.scenes.scene2d.utils.ChangeListener.ChangeEvent;
 import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
 import com.badlogic.gdx.scenes.scene2d.utils.Disableable;
 import com.badlogic.gdx.scenes.scene2d.utils.Drawable;
+import com.badlogic.gdx.scenes.scene2d.utils.FocusStyle;
+import com.badlogic.gdx.scenes.scene2d.utils.Focusable;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.Null;
 
@@ -40,12 +44,13 @@ import com.badlogic.gdx.utils.Null;
  * <p>
  * The preferred size of the button is determined by the background and the button contents.
  * @author Nathan Sweet */
-public class Button extends Table implements Disableable, Styleable<Button.ButtonStyle> {
+public class Button extends Table implements Disableable, Styleable<Button.ButtonStyle>, Focusable {
 	private ButtonStyle style;
 	boolean isChecked, isDisabled;
 	ButtonGroup buttonGroup;
 	private ClickListener clickListener;
 	private boolean programmaticChangeEvents = true;
+	private @Null FocusStyle focusStyle;
 
 	public Button (Skin skin) {
 		super(skin);
@@ -90,6 +95,34 @@ public class Button extends Table implements Disableable, Styleable<Button.Butto
 			public void clicked (InputEvent event, float x, float y) {
 				if (isDisabled()) return;
 				setChecked(!isChecked, true);
+			}
+		});
+		addListener(new InputListener() {
+			public boolean keyDown (InputEvent event, int keycode) {
+				if (isDisabled()) return false;
+				if (buttonGroup == null) return false;
+				Array<Button> buttons = buttonGroup.getButtons();
+				int index = buttons.indexOf(Button.this, true);
+				switch (keycode) {
+				case Keys.RIGHT:
+				case Keys.DOWN:
+					index++;
+					if (index >= buttons.size) index = 0;
+					break;
+				case Keys.LEFT:
+				case Keys.UP:
+					index--;
+					if (index < 0) index = buttons.size - 1;
+					break;
+				default:
+					return false;
+				}
+				Button next = buttons.get(index);
+				if (next != Button.this) {
+					next.setChecked(true);
+					if (getStage() != null) getStage().setKeyboardFocus(next);
+				}
+				return true;
 			}
 		});
 	}
@@ -165,6 +198,16 @@ public class Button extends Table implements Disableable, Styleable<Button.Butto
 
 	public boolean getProgrammaticChangeEvents () {
 		return programmaticChangeEvents;
+	}
+
+	@Override
+	public @Null FocusStyle getFocusStyle () {
+		return focusStyle;
+	}
+
+	@Override
+	public void setFocusStyle (@Null FocusStyle focusStyle) {
+		this.focusStyle = focusStyle;
 	}
 
 	public void setStyle (ButtonStyle style) {
