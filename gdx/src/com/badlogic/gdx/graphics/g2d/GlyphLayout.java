@@ -48,17 +48,7 @@ import com.badlogic.gdx.utils.Pool.Poolable;
 public class GlyphLayout implements Poolable {
 	static private final Pool<GlyphRun> glyphRunPool = new DefaultPool<>(GlyphRun::new);
 	static private final IntArray colorStack = new IntArray(4);
-	static private final IntArray strokeColorStack = new IntArray(4);
-	static private final FloatArray strokeWidthStack = new FloatArray(4);
-	static private final Pool<Glyph> iconGlyphPool = new Pool<Glyph>() {
-		protected Glyph newObject () {
-			return new Glyph();
-		}
-	};
 	static private final float epsilon = 0.0001f;
-
-	/** For rich text rendering - provides icons by name for [icon=name] tags. */
-	public RichTextTagHandler.IconProvider iconProvider;
 
 	/** Each run has the glyphs for a line of text.
 	 * <p>
@@ -74,18 +64,6 @@ public class GlyphLayout implements Poolable {
 	 * <p>
 	 * The array is empty if there are no runs, otherwise it has at least two entries: <code>[0, startColor]</code> */
 	public final IntArray colors = new IntArray(2);
-
-	/** Determines the stroke colors of the glyphs in the {@link #runs}. Entries are pairs where the first is the glyph index
-	 * (across all runs) where the stroke color starts and the second is the stroke color encoded as ABGR8888.
-	 * <p>
-	 * The array is empty if there are no strokes, otherwise it follows the same format as {@link #colors}. */
-	public final IntArray strokeColors = new IntArray(2);
-
-	/** Determines the stroke widths of the glyphs in the {@link #runs}. Entries are pairs where the first is the glyph index
-	 * (across all runs) where the stroke width starts and the second is the stroke width.
-	 * <p>
-	 * The array is empty if there are no strokes, otherwise it follows the same format as {@link #colors}. */
-	public final FloatArray strokeWidths = new FloatArray(2);
 
 	/** Number of glyphs across all {@link #runs}. */
 	public int glyphCount;
@@ -163,20 +141,8 @@ public class GlyphLayout implements Poolable {
 
 		int currentColor = color.toIntBits(), nextColor = currentColor;
 		colors.add(0, currentColor);
-
-		int currentStrokeColor = 0, nextStrokeColor = 0;
-		float currentStrokeWidth = 0, nextStrokeWidth = 0;
-		strokeColors.add(0, currentStrokeColor);
-		strokeWidths.add(0, currentStrokeWidth);
-
 		boolean markupEnabled = fontData.markupEnabled;
-		if (markupEnabled) {
-			colorStack.add(currentColor);
-			strokeColorStack.add(currentStrokeColor);
-			strokeWidthStack.add(currentStrokeWidth);
-		}
-
-		pendingIconGlyph = null;
+		if (markupEnabled) colorStack.add(currentColor);
 
 		boolean isLastRun = false;
 		float y = 0, down = fontData.down;
@@ -206,11 +172,8 @@ public class GlyphLayout implements Poolable {
 							start += length + 1;
 							if (start == end)
 								isLastRun = true; // Color tag is the last element in the string.
-							else {
+							else
 								nextColor = colorStack.peek();
-								nextStrokeColor = strokeColorStack.peek();
-								nextStrokeWidth = strokeWidthStack.peek();
-							}
 							break;
 						}
 						if (length == -2) start++; // Skip first of "[[" escape sequence.
@@ -228,41 +191,17 @@ public class GlyphLayout implements Poolable {
 				run.x = 0;
 				run.y = y;
 				fontData.getGlyphs(run, str, runStart, runEnd, lastGlyph);
-
-				if (pendingIconGlyph != null) {
-					float scaleX = fontData.scaleX;
-					Glyph last = run.glyphs.size == 0 ? lastGlyph : run.glyphs.peek();
-					run.glyphs.add(pendingIconGlyph);
-					run.xAdvances.add(last == null
-						? (pendingIconGlyph.fixedWidth ? 0 : -pendingIconGlyph.xoffset * scaleX - fontData.padLeft)
-						: last.xadvance * scaleX);
-					pendingIconGlyph = null;
-				}
-
 				glyphCount += run.glyphs.size;
 
 				if (nextColor != currentColor) { // Can only be different if markupEnabled.
 					if (colors.get(colors.size - 2) == glyphCount) {
+						// Consecutive color changes, or after an empty run, or at the beginning of the string.
 						colors.set(colors.size - 1, nextColor);
 					} else {
 						colors.add(glyphCount);
 						colors.add(nextColor);
 					}
 					currentColor = nextColor;
-				}
-
-				if (nextStrokeColor != currentStrokeColor || nextStrokeWidth != currentStrokeWidth) {
-					if (strokeColors.get(strokeColors.size - 2) == glyphCount) {
-						strokeColors.set(strokeColors.size - 1, nextStrokeColor);
-						strokeWidths.set(strokeWidths.size - 1, nextStrokeWidth);
-					} else {
-						strokeColors.add(glyphCount);
-						strokeColors.add(nextStrokeColor);
-						strokeWidths.add(glyphCount);
-						strokeWidths.add(nextStrokeWidth);
-					}
-					currentStrokeColor = nextStrokeColor;
-					currentStrokeWidth = nextStrokeWidth;
 				}
 
 				if (run.glyphs.size == 0) {
@@ -343,12 +282,8 @@ public class GlyphLayout implements Poolable {
 
 		alignRuns(targetWidth, halign);
 
-		// Clear the stacks.
-		if (markupEnabled) {
-			colorStack.clear();
-			strokeColorStack.clear();
-			strokeWidthStack.clear();
-		}
+		// Clear the color stack.
+		if (markupEnabled) colorStack.clear();
 	}
 
 	/** Calculate run widths and the entire layout width. */
@@ -469,10 +404,6 @@ public class GlyphLayout implements Poolable {
 			if (fontData.markupEnabled) {
 				while (colors.size > 2 && colors.get(colors.size - 2) >= this.glyphCount)
 					colors.size -= 2;
-				while (strokeColors.size > 2 && strokeColors.get(strokeColors.size - 2) >= this.glyphCount) {
-					strokeColors.size -= 2;
-					strokeWidths.size -= 2;
-				}
 			}
 		}
 
@@ -532,16 +463,6 @@ public class GlyphLayout implements Poolable {
 					if (colorChangeIndex <= reductionThreshold) break;
 					colors.set(i, colorChangeIndex - droppedGlyphCount);
 				}
-				for (int i = strokeColors.size - 2; i >= 2; i -= 2) {
-					int strokeChangeIndex = strokeColors.get(i);
-					if (strokeChangeIndex <= reductionThreshold) break;
-					strokeColors.set(i, strokeChangeIndex - droppedGlyphCount);
-				}
-				for (int i = strokeWidths.size - 2; i >= 2; i -= 2) {
-					int strokeWidthChangeIndex = (int)strokeWidths.get(i);
-					if (strokeWidthChangeIndex <= reductionThreshold) break;
-					strokeWidths.set(i, strokeWidthChangeIndex - droppedGlyphCount);
-				}
 			}
 		} else {
 			// Second run is empty, just trim whitespace glyphs from end of first run.
@@ -558,18 +479,6 @@ public class GlyphLayout implements Poolable {
 						colors.size -= 2;
 					colors.set(colors.size - 2, this.glyphCount); // Update color change index.
 					colors.set(colors.size - 1, lastColor); // Update color entry.
-				}
-				if (fontData.markupEnabled && strokeColors.size > 2 && strokeColors.get(strokeColors.size - 2) > this.glyphCount) {
-					int lastStrokeColor = strokeColors.peek();
-					float lastStrokeWidth = strokeWidths.peek();
-					while (strokeColors.get(strokeColors.size - 2) > this.glyphCount) {
-						strokeColors.size -= 2;
-						strokeWidths.size -= 2;
-					}
-					strokeColors.set(strokeColors.size - 2, this.glyphCount);
-					strokeColors.set(strokeColors.size - 1, lastStrokeColor);
-					strokeWidths.set(strokeWidths.size - 2, this.glyphCount);
-					strokeWidths.set(strokeWidths.size - 1, lastStrokeWidth);
 				}
 			}
 		}
@@ -603,15 +512,15 @@ public class GlyphLayout implements Poolable {
 
 	private int parseColorMarkup (CharSequence str, int start, int end) {
 		if (start == end) return -1; // String ended with "[".
-		char firstChar = str.charAt(start);
-
-		if (firstChar == '#') {
+		switch (str.charAt(start)) {
+		case '#':
+			// Parse hex color RRGGBBAA to an ABGR int, where AA is optional and defaults to FF if omitted.
 			int color = 0;
 			for (int i = start + 1; i < end; i++) {
 				char ch = str.charAt(i);
 				if (ch == ']') {
-					if (i < start + 2 || i > start + 9) break;
-					if (i - start < 8) color = color << (9 - (i - start) << 2) | 0xff;
+					if (i < start + 2 || i > start + 9) break; // Illegal number of hex digits.
+					if (i - start < 8) color = color << (9 - (i - start) << 2) | 0xff; // RRGGBB or fewer chars.
 					colorStack.add(Integer.reverseBytes(color));
 					return i - start;
 				}
@@ -623,216 +532,34 @@ public class GlyphLayout implements Poolable {
 				else if (ch >= 'a' && ch <= 'f')
 					color -= 'a' - 10;
 				else
-					break;
+					break; // Unexpected character in hex color.
 			}
 			return -1;
-		}
-
-		if (firstChar == '[') return -2;
-
-		if (firstChar == ']') {
+		case '[': // "[[" is an escaped left square bracket.
+			return -2;
+		case ']': // "[]" is a "pop" color tag.
 			if (colorStack.size > 1) colorStack.pop();
-			if (strokeColorStack.size > 1) {
-				strokeColorStack.pop();
-				strokeWidthStack.pop();
-			}
 			return 0;
 		}
-
-		if (firstChar == '/') {
-			int tagEnd = findTagEnd(str, start + 1, end);
-			if (tagEnd == -1) return -1;
-			String tagName = str.subSequence(start + 1, tagEnd).toString();
-			handleCloseTag(tagName);
-			return tagEnd - start;
-		}
-
-		int tagEnd = findTagEnd(str, start, end);
-		if (tagEnd == -1) return -1;
-
-		String tagContent = str.subSequence(start, tagEnd).toString();
-		int spaceIdx = tagContent.indexOf(' ');
-		String tagName = spaceIdx == -1 ? tagContent : tagContent.substring(0, spaceIdx);
-
-		if (tagName.equals("stroke")) {
-			return handleStrokeTag(tagContent, spaceIdx);
-		}
-
-		if (tagName.equals("icon")) {
-			return handleIconTag(tagContent, spaceIdx);
-		}
-
-		if (tagName.equals("b") || tagName.equals("i") || tagName.equals("u")) {
-			return tagEnd - start;
-		}
-
-		Color color = Colors.get(tagName);
-		if (color != null) {
+		// Parse named color.
+		for (int i = start + 1; i < end; i++) {
+			char ch = str.charAt(i);
+			if (ch != ']') continue;
+			Color color = Colors.get(str.subSequence(start, i).toString());
+			if (color == null) return -1; // Unknown color name.
 			colorStack.add(color.toIntBits());
-			return tagEnd - start;
+			return i - start;
 		}
-
-		return -1;
+		return -1; // Unclosed color tag.
 	}
-
-	private int findTagEnd (CharSequence str, int start, int end) {
-		for (int i = start; i < end; i++) {
-			if (str.charAt(i) == ']') return i;
-		}
-		return -1;
-	}
-
-	private void handleCloseTag (String tagName) {
-		if (tagName.equals("b") || tagName.equals("i") || tagName.equals("u")) {
-		} else if (tagName.equals("stroke")) {
-			if (strokeColorStack.size > 1) {
-				strokeColorStack.pop();
-				strokeWidthStack.pop();
-			}
-		}
-	}
-
-	private int handleStrokeTag (String tagContent, int spaceIdx) {
-		if (spaceIdx == -1) {
-			strokeColorStack.add(strokeColorStack.peek());
-			strokeWidthStack.add(0);
-			return tagContent.length();
-		}
-
-		String params = tagContent.substring(spaceIdx + 1);
-		Integer strokeColor = null;
-		float strokeWidth = 2;
-
-		String[] paramPairs = params.split(" ");
-		for (String pair : paramPairs) {
-			int eqIdx = pair.indexOf('=');
-			if (eqIdx == -1) continue;
-			String key = pair.substring(0, eqIdx);
-			String value = pair.substring(eqIdx + 1);
-			if (value.startsWith("\"") && value.endsWith("\"")) value = value.substring(1, value.length() - 1);
-
-			if (key.equals("color")) {
-				strokeColor = parseColorValue(value);
-			} else if (key.equals("width")) {
-				try {
-					strokeWidth = Float.parseFloat(value);
-				} catch (NumberFormatException ignored) {
-				}
-			}
-		}
-
-		if (strokeColor == null) {
-			strokeColor = strokeColorStack.peek();
-		}
-		strokeColorStack.add(strokeColor);
-		strokeWidthStack.add(strokeWidth);
-
-		return tagContent.length();
-	}
-
-	private int handleIconTag (String tagContent, int spaceIdx) {
-		if (iconProvider == null) return -1;
-
-		String iconName = null;
-		float iconWidth = iconProvider.getDefaultIconWidth();
-		float iconHeight = iconProvider.getDefaultIconHeight();
-		float iconOffsetY = 0;
-
-		if (spaceIdx == -1) {
-			return -1;
-		}
-
-		String params = tagContent.substring(spaceIdx + 1);
-		String[] paramPairs = params.split(" ");
-		for (String pair : paramPairs) {
-			int eqIdx = pair.indexOf('=');
-			if (eqIdx == -1) continue;
-			String key = pair.substring(0, eqIdx);
-			String value = pair.substring(eqIdx + 1);
-			if (value.startsWith("\"") && value.endsWith("\"")) value = value.substring(1, value.length() - 1);
-
-			if (key.equals("name") || key.equals("icon")) {
-				iconName = value;
-			} else if (key.equals("width")) {
-				try {
-					iconWidth = Float.parseFloat(value);
-				} catch (NumberFormatException ignored) {
-				}
-			} else if (key.equals("height")) {
-				try {
-					iconHeight = Float.parseFloat(value);
-				} catch (NumberFormatException ignored) {
-				}
-			} else if (key.equals("offsetY")) {
-				try {
-					iconOffsetY = Float.parseFloat(value);
-				} catch (NumberFormatException ignored) {
-				}
-			}
-		}
-
-		if (iconName == null) return -1;
-
-		TextureRegion iconRegion = iconProvider.getIcon(iconName);
-		if (iconRegion == null) return -1;
-
-		Glyph iconGlyph = iconGlyphPool.obtain();
-		iconGlyph.id = 0;
-		iconGlyph.isIcon = true;
-		iconGlyph.iconRegion = iconRegion;
-		iconGlyph.width = (int)iconWidth;
-		iconGlyph.height = (int)iconHeight;
-		iconGlyph.xoffset = 0;
-		iconGlyph.yoffset = (int)iconOffsetY;
-		iconGlyph.xadvance = (int)(iconWidth + 2);
-		iconGlyph.page = 0;
-		iconGlyph.u = iconRegion.u;
-		iconGlyph.v = iconRegion.v;
-		iconGlyph.u2 = iconRegion.u2;
-		iconGlyph.v2 = iconRegion.v2;
-		iconGlyph.fixedWidth = true;
-
-		pendingIconGlyph = iconGlyph;
-
-		return tagContent.length();
-	}
-
-	private Integer parseColorValue (String colorStr) {
-		if (colorStr.startsWith("#")) {
-			String hex = colorStr.substring(1);
-			try {
-				if (hex.length() == 6) {
-					int r = Integer.parseInt(hex.substring(0, 2), 16);
-					int g = Integer.parseInt(hex.substring(2, 4), 16);
-					int b = Integer.parseInt(hex.substring(4, 6), 16);
-					return (255 << 24) | (b << 16) | (g << 8) | r;
-				} else if (hex.length() == 8) {
-					int r = Integer.parseInt(hex.substring(0, 2), 16);
-					int g = Integer.parseInt(hex.substring(2, 4), 16);
-					int b = Integer.parseInt(hex.substring(4, 6), 16);
-					int a = Integer.parseInt(hex.substring(6, 8), 16);
-					return (a << 24) | (b << 16) | (g << 8) | r;
-				}
-			} catch (NumberFormatException ignored) {
-			}
-		}
-		Color namedColor = Colors.get(colorStr);
-		if (namedColor != null) return namedColor.toIntBits();
-		return null;
-	}
-
-	private Glyph pendingIconGlyph;
 
 	public void reset () {
 		glyphRunPool.freeAll(runs);
 		runs.clear();
 		colors.clear();
-		strokeColors.clear();
-		strokeWidths.clear();
 		glyphCount = 0;
 		width = 0;
 		height = 0;
-		pendingIconGlyph = null;
 	}
 
 	public String toString () {

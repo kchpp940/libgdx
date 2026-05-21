@@ -424,9 +424,7 @@ public class Actor {
 	public boolean isTouchFocusTarget () {
 		Stage stage = getStage();
 		if (stage == null) return false;
-		for (int i = 0, n = stage.touchFocuses.size; i < n; i++)
-			if (stage.touchFocuses.get(i).target == this) return true;
-		return false;
+		return stage.getTouchFocusManager().isTarget(this);
 	}
 
 	/** Returns true if this actor is a listener actor for touch focus.
@@ -434,9 +432,7 @@ public class Actor {
 	public boolean isTouchFocusListener () {
 		Stage stage = getStage();
 		if (stage == null) return false;
-		for (int i = 0, n = stage.touchFocuses.size; i < n; i++)
-			if (stage.touchFocuses.get(i).listenerActor == this) return true;
-		return false;
+		return stage.getTouchFocusManager().isListener(this);
 	}
 
 	/** Returns an application specific object for convenience, or null. */

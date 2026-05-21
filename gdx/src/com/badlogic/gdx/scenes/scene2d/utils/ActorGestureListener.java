@@ -105,9 +105,17 @@ public class ActorGestureListener implements EventListener {
 		if (!(e instanceof InputEvent)) return false;
 		InputEvent event = (InputEvent)e;
 
+		if (event.isCancelled()) {
+			detector.reset();
+			cleanupState();
+			return false;
+		}
+
+		this.event = event;
+		actor = event.getListenerActor();
+
 		switch (event.getType()) {
 		case touchDown:
-			actor = event.getListenerActor();
 			touchDownTarget = event.getTarget();
 			detector.touchDown(event.getStageX(), event.getStageY(), event.getPointer(), event.getButton());
 			actor.stageToLocalCoordinates(tmpCoords.set(event.getStageX(), event.getStageY()));
@@ -116,27 +124,23 @@ public class ActorGestureListener implements EventListener {
 				event.getPointer(), event.getButton());
 			return true;
 		case touchUp:
-			boolean touchFocusCancel = event.isTouchFocusCancel();
-			if (touchFocusCancel)
-				detector.reset();
-			else {
-				this.event = event;
-				actor = event.getListenerActor();
-				detector.touchUp(event.getStageX(), event.getStageY(), event.getPointer(), event.getButton());
-				actor.stageToLocalCoordinates(tmpCoords.set(event.getStageX(), event.getStageY()));
-				touchUp(event, tmpCoords.x, tmpCoords.y, event.getPointer(), event.getButton());
-			}
-			this.event = null;
-			actor = null;
-			touchDownTarget = null;
-			return !touchFocusCancel;
+			detector.touchUp(event.getStageX(), event.getStageY(), event.getPointer(), event.getButton());
+			actor.stageToLocalCoordinates(tmpCoords.set(event.getStageX(), event.getStageY()));
+			touchUp(event, tmpCoords.x, tmpCoords.y, event.getPointer(), event.getButton());
+			cleanupState();
+			return true;
 		case touchDragged:
-			this.event = event;
-			actor = event.getListenerActor();
 			detector.touchDragged(event.getStageX(), event.getStageY(), event.getPointer());
 			return true;
+		default:
+			return false;
 		}
-		return false;
+	}
+
+	private void cleanupState () {
+		this.event = null;
+		actor = null;
+		touchDownTarget = null;
 	}
 
 	public void touchDown (InputEvent event, float x, float y, int pointer, int button) {
