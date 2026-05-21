@@ -69,19 +69,4 @@ public interface Lwjgl3WindowListener {
 	 * {@link Lwjgl3Graphics#requestRendering()} is automatically called. */
 	void refreshRequested ();
 
-	/** Called when the window's position changes.
-	 * @param x the new x position of the window
-	 * @param y the new y position of the window */
-	void positionChanged (int x, int y);
-
-	/** Called when the window's size changes.
-	 * @param width the new width of the window
-	 * @param height the new height of the window */
-	void sizeChanged (int width, int height);
-
-	/** Called before the window is closed, allowing for custom close handling.
-	 * @param window the window that is being closed
-	 * @return true if the window should close, false to cancel the close operation */
-	boolean windowClosing (Lwjgl3Window window);
-
 }

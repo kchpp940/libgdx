@@ -53,10 +53,6 @@ public class Lwjgl3Window implements Disposable {
 	boolean focused = false;
 	boolean asyncResized = false;
 	private boolean requestRendering = false;
-	private Lwjgl3WindowGroup windowGroup;
-	private String windowId;
-	private final Array<Lwjgl3WindowCloseCallback> closeCallbacks = new Array<Lwjgl3WindowCloseCallback>();
-	private boolean closeCanceled = false;
 
 	private final GLFWWindowFocusCallback focusCallback = new GLFWWindowFocusCallback() {
 		@Override
@@ -65,22 +61,6 @@ public class Lwjgl3Window implements Disposable {
 				@Override
 				public void run () {
 					if (focused) {
-						Lwjgl3WindowGroup group = getWindowGroup();
-						boolean shouldSyncEventWindow = true;
-
-						if (group != null) {
-							Lwjgl3FocusPolicy policy = group.getFocusPolicy();
-							if (policy == Lwjgl3FocusPolicy.MANUAL) {
-								shouldSyncEventWindow = false;
-							} else if (policy == Lwjgl3FocusPolicy.MAIN_WINDOW_FIRST && !isMainWindow() && group.getMainWindow() != null) {
-								shouldSyncEventWindow = false;
-							}
-						}
-
-						if (shouldSyncEventWindow && application instanceof Lwjgl3Application) {
-							((Lwjgl3Application)application).setEventCurrentWindow(Lwjgl3Window.this);
-						}
-
 						if (config.pauseWhenLostFocus) {
 							synchronized (lifecycleListeners) {
 								for (LifecycleListener lifecycleListener : lifecycleListeners) {
@@ -91,9 +71,6 @@ public class Lwjgl3Window implements Disposable {
 						}
 						if (windowListener != null) {
 							windowListener.focusGained();
-						}
-						if (windowGroup != null) {
-							windowGroup.notifyWindowFocusGained(Lwjgl3Window.this);
 						}
 					} else {
 						if (windowListener != null) {
@@ -169,36 +146,10 @@ public class Lwjgl3Window implements Disposable {
 			postRunnable(new Runnable() {
 				@Override
 				public void run () {
-					boolean shouldClose = true;
-
-					for (Lwjgl3WindowCloseCallback callback : closeCallbacks) {
-						if (!callback.beforeClose(Lwjgl3Window.this)) {
-							shouldClose = false;
-							break;
-						}
-					}
-
-					if (shouldClose && windowListener != null) {
-						if (!windowListener.windowClosing(Lwjgl3Window.this)) {
-							shouldClose = false;
-						}
-					}
-
-					if (shouldClose && windowListener != null) {
+					if (windowListener != null) {
 						if (!windowListener.closeRequested()) {
-							shouldClose = false;
+							GLFW.glfwSetWindowShouldClose(windowHandle, false);
 						}
-					}
-
-					if (shouldClose && windowGroup != null) {
-						windowGroup.notifyWindowClosing(Lwjgl3Window.this);
-					}
-
-					if (!shouldClose) {
-						GLFW.glfwSetWindowShouldClose(windowHandle, false);
-						closeCanceled = true;
-					} else {
-						closeCanceled = false;
 					}
 				}
 			});
@@ -359,21 +310,6 @@ public class Lwjgl3Window implements Disposable {
 	 *           disposed. */
 	public void setIcon (Pixmap... image) {
 		setIcon(windowHandle, image);
-	}
-
-	/** Sets the icon that will be used in the window's title bar. Has no effect in macOS, which doesn't use window icons.
-	 * @param filePaths One or more {@linkplain Files.FileType#Internal internal} image paths. Must be JPEG, PNG, or BMP format.
-	 *           The one closest to the system's desired size will be scaled. Good sizes include 16x16, 32x32 and 48x48. */
-	public void setIcon (String... filePaths) {
-		setIcon(windowHandle, filePaths, Files.FileType.Internal);
-	}
-
-	/** Sets the icon that will be used in the window's title bar. Has no effect in macOS, which doesn't use window icons.
-	 * @param fileType The type of file handle the paths are relative to.
-	 * @param filePaths One or more image paths, relative to the given {@linkplain Files.FileType}. Must be JPEG, PNG, or BMP
-	 *           format. The one closest to the system's desired size will be scaled. Good sizes include 16x16, 32x32 and 48x48. */
-	public void setIcon (Files.FileType fileType, String... filePaths) {
-		setIcon(windowHandle, filePaths, fileType);
 	}
 
 	static void setIcon (long windowHandle, String[] imagePaths, Files.FileType imageFileType) {
@@ -543,17 +479,6 @@ public class Lwjgl3Window implements Disposable {
 		GLFW.glfwMakeContextCurrent(windowHandle);
 	}
 
-	void makeGlContextCurrent () {
-		Gdx.graphics = graphics;
-		Gdx.gl32 = graphics.getGL32();
-		Gdx.gl31 = Gdx.gl32 != null ? Gdx.gl32 : graphics.getGL31();
-		Gdx.gl30 = Gdx.gl31 != null ? Gdx.gl31 : graphics.getGL30();
-		Gdx.gl20 = Gdx.gl30 != null ? Gdx.gl30 : graphics.getGL20();
-		Gdx.gl = Gdx.gl20;
-
-		GLFW.glfwMakeContextCurrent(windowHandle);
-	}
-
 	@Override
 	public void dispose () {
 		listener.pause();
@@ -595,54 +520,5 @@ public class Lwjgl3Window implements Disposable {
 
 	public void flash () {
 		GLFW.glfwRequestWindowAttention(windowHandle);
-	}
-
-	public Lwjgl3WindowGroup getWindowGroup () {
-		return windowGroup;
-	}
-
-	void setWindowGroup (Lwjgl3WindowGroup windowGroup) {
-		this.windowGroup = windowGroup;
-	}
-
-	public String getWindowId () {
-		return windowId;
-	}
-
-	public void setWindowId (String windowId) {
-		this.windowId = windowId;
-	}
-
-	public void addCloseCallback (Lwjgl3WindowCloseCallback callback) {
-		if (callback != null && !closeCallbacks.contains(callback, true)) {
-			closeCallbacks.add(callback);
-		}
-	}
-
-	public void removeCloseCallback (Lwjgl3WindowCloseCallback callback) {
-		closeCallbacks.removeValue(callback, true);
-	}
-
-	public boolean isCloseCanceled () {
-		return closeCanceled;
-	}
-
-	public void cancelClose () {
-		this.closeCanceled = true;
-		GLFW.glfwSetWindowShouldClose(windowHandle, false);
-	}
-
-	public Lwjgl3Window getOwnerWindow () {
-		if (windowGroup != null) {
-			return windowGroup.getOwner(this);
-		}
-		return null;
-	}
-
-	public boolean isMainWindow () {
-		if (windowGroup != null) {
-			return windowGroup.isMainWindow(this);
-		}
-		return false;
 	}
 }

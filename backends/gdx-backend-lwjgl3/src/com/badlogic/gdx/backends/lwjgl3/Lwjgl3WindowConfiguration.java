@@ -43,12 +43,6 @@ public class Lwjgl3WindowConfiguration {
 	Color initialBackgroundColor = Color.BLACK;
 	boolean initialVisible = true;
 	boolean vSyncEnabled = true;
-	String windowId;
-	String windowGroupName;
-	Lwjgl3WindowGroup windowGroup;
-	Lwjgl3Window ownerWindow;
-	boolean closeWhenMainWindowClosed = true;
-	Lwjgl3FocusPolicy focusPolicy = Lwjgl3FocusPolicy.ALLOW_CHILD_INTERACTION;
 
 	void setWindowConfiguration (Lwjgl3WindowConfiguration config) {
 		windowX = config.windowX;
@@ -72,12 +66,6 @@ public class Lwjgl3WindowConfiguration {
 		initialBackgroundColor = config.initialBackgroundColor;
 		initialVisible = config.initialVisible;
 		vSyncEnabled = config.vSyncEnabled;
-		windowId = config.windowId;
-		windowGroupName = config.windowGroupName;
-		windowGroup = config.windowGroup;
-		ownerWindow = config.ownerWindow;
-		closeWhenMainWindowClosed = config.closeWhenMainWindowClosed;
-		focusPolicy = config.focusPolicy;
 	}
 
 	/** @param visibility whether the window will be visible on creation. (default true) */
@@ -178,87 +166,5 @@ public class Lwjgl3WindowConfiguration {
 	 * vertical blank on swap individually, effectively cutting the frame rate to (refreshRate / numberOfWindows). */
 	public void useVsync (boolean vsync) {
 		this.vSyncEnabled = vsync;
-	}
-
-	/** Sets the window ID for identification purposes.
-	 * @param windowId the unique identifier for this window */
-	public void setWindowId (String windowId) {
-		this.windowId = windowId;
-	}
-
-	/** @return the window ID */
-	public String getWindowId () {
-		return windowId;
-	}
-
-	/** Sets the window group name for grouping windows together.
-	 * @param groupName the group name */
-	public void setWindowGroupName (String groupName) {
-		this.windowGroupName = groupName;
-	}
-
-	/** @return the window group name */
-	public String getWindowGroupName () {
-		return windowGroupName;
-	}
-
-	/** Sets the window group for this window.
-	 * @param windowGroup the window group */
-	public void setWindowGroup (Lwjgl3WindowGroup windowGroup) {
-		this.windowGroup = windowGroup;
-	}
-
-	/** @return the window group */
-	public Lwjgl3WindowGroup getWindowGroup () {
-		return windowGroup;
-	}
-
-	/** Sets the owner window for this window (for parent-child relationships).
-	 * @param ownerWindow the owner window */
-	public void setOwnerWindow (Lwjgl3Window ownerWindow) {
-		this.ownerWindow = ownerWindow;
-	}
-
-	/** @return the owner window */
-	public Lwjgl3Window getOwnerWindow () {
-		return ownerWindow;
-	}
-
-	/** Sets whether to close all windows in the group when the main window is closed.
-	 * @param closeWhenMainWindowClosed true to close all windows when main window closes */
-	public void setCloseWhenMainWindowClosed (boolean closeWhenMainWindowClosed) {
-		this.closeWhenMainWindowClosed = closeWhenMainWindowClosed;
-	}
-
-	/** @return true if all windows should close when the main window closes */
-	public boolean isCloseWhenMainWindowClosed () {
-		return closeWhenMainWindowClosed;
-	}
-
-	/** Sets whether to focus the main window when a child window gains focus.
-	 * @param focusMainWindowOnChildFocus true to focus main window on child focus
-	 * @deprecated Use {@link #setFocusPolicy(Lwjgl3FocusPolicy)} instead. */
-	@Deprecated
-	public void setFocusMainWindowOnChildFocus (boolean focusMainWindowOnChildFocus) {
-		this.focusPolicy = focusMainWindowOnChildFocus ? Lwjgl3FocusPolicy.MAIN_WINDOW_FIRST : Lwjgl3FocusPolicy.ALLOW_CHILD_INTERACTION;
-	}
-
-	/** @return true if main window should be focused when a child window gains focus
-	 * @deprecated Use {@link #getFocusPolicy()} instead. */
-	@Deprecated
-	public boolean isFocusMainWindowOnChildFocus () {
-		return focusPolicy == Lwjgl3FocusPolicy.MAIN_WINDOW_FIRST;
-	}
-
-	/** Sets the focus policy for this window group.
-	 * @param focusPolicy the focus policy to use */
-	public void setFocusPolicy (Lwjgl3FocusPolicy focusPolicy) {
-		if (focusPolicy == null) throw new IllegalArgumentException("focusPolicy cannot be null.");
-		this.focusPolicy = focusPolicy;
-	}
-
-	/** @return the focus policy for this window group */
-	public Lwjgl3FocusPolicy getFocusPolicy () {
-		return focusPolicy;
 	}
 }

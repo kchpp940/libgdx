@@ -403,6 +403,11 @@ public class BitmapFont implements Disposable {
 		/** The index to the texture page that holds this glyph. */
 		public int page = 0;
 
+		/** If true, this glyph is an icon placeholder. The actual icon is stored in {@link #iconRegion}. */
+		public boolean isIcon;
+		/** The icon texture region for icon placeholders. */
+		public TextureRegion iconRegion;
+
 		public int getKerning (char ch) {
 			if (kerning != null) {
 				byte[] page = kerning[ch >>> LOG2_PAGE_SIZE];
@@ -419,7 +424,7 @@ public class BitmapFont implements Disposable {
 		}
 
 		public String toString () {
-			return Character.toString((char)id);
+			return isIcon ? "[icon]" : Character.toString((char)id);
 		}
 	}
 

@@ -23,6 +23,7 @@ import com.badlogic.gdx.graphics.g2d.GlyphLayout.GlyphRun;
 import com.badlogic.gdx.utils.Align;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.FlushablePool;
+import com.badlogic.gdx.utils.FloatArray;
 import com.badlogic.gdx.utils.IntArray;
 import com.badlogic.gdx.utils.NumberUtils;
 
@@ -54,11 +55,22 @@ public class BitmapFontCache {
 	private float[][] pageVertices;
 	/** Number of vertex data entries per page. */
 	private int[] idx;
+	/** Stroke vertex data per page for rich text stroke rendering. */
+	private float[][] pageStrokeVertices;
+	/** Number of stroke vertex data entries per page. */
+	private int[] strokeIdx;
 	/** For each page, an array with a value for each glyph from that page, where the value is the index of the character in the
 	 * full text being cached. */
 	private IntArray[] pageGlyphIndices;
+	/** For each page, an array with stroke glyph indices for multi-page fonts. */
+	private IntArray[] pageStrokeGlyphIndices;
 	/** Used internally to ensure a correct capacity for multi-page font vertex data. */
 	private int[] tempGlyphCount;
+
+	/** Icon vertex data for rich text icon rendering. */
+	private final Array<float[]> iconVertices = new Array<float[]>();
+	/** Icon textures for rich text icon rendering. */
+	private final Array<com.badlogic.gdx.graphics.Texture> iconTextures = new Array<com.badlogic.gdx.graphics.Texture>();
 
 	public BitmapFontCache (BitmapFont font) {
 		this(font, font.usesIntegerPositions());
@@ -74,11 +86,16 @@ public class BitmapFontCache {
 
 		pageVertices = new float[pageCount][];
 		idx = new int[pageCount];
+		pageStrokeVertices = new float[pageCount][];
+		strokeIdx = new int[pageCount];
 		if (pageCount > 1) {
 			// Contains the indices of the glyph in the cache as they are added.
 			pageGlyphIndices = new IntArray[pageCount];
-			for (int i = 0, n = pageGlyphIndices.length; i < n; i++)
+			pageStrokeGlyphIndices = new IntArray[pageCount];
+			for (int i = 0, n = pageGlyphIndices.length; i < n; i++) {
 				pageGlyphIndices[i] = new IntArray();
+				pageStrokeGlyphIndices[i] = new IntArray();
+			}
 		}
 		tempGlyphCount = new int[pageCount];
 	}
@@ -106,6 +123,15 @@ public class BitmapFontCache {
 		for (int i = 0, n = pageVertices.length; i < n; i++) {
 			float[] vertices = pageVertices[i];
 			for (int ii = 0, nn = idx[i]; ii < nn; ii += 5) {
+				vertices[ii] += xAmount;
+				vertices[ii + 1] += yAmount;
+			}
+		}
+
+		float[][] pageStrokeVertices = this.pageStrokeVertices;
+		for (int i = 0, n = pageStrokeVertices.length; i < n; i++) {
+			float[] vertices = pageStrokeVertices[i];
+			for (int ii = 0, nn = strokeIdx[i]; ii < nn; ii += 5) {
 				vertices[ii] += xAmount;
 				vertices[ii + 1] += yAmount;
 			}
@@ -248,11 +274,23 @@ public class BitmapFontCache {
 
 	public void draw (Batch spriteBatch) {
 		Array<TextureRegion> regions = font.getRegions();
+		// Draw strokes first (behind text).
+		for (int j = 0, n = pageStrokeVertices.length; j < n; j++) {
+			if (strokeIdx[j] > 0) {
+				float[] vertices = pageStrokeVertices[j];
+				spriteBatch.draw(regions.get(j).getTexture(), vertices, 0, strokeIdx[j]);
+			}
+		}
+		// Draw text on top of strokes.
 		for (int j = 0, n = pageVertices.length; j < n; j++) {
 			if (idx[j] > 0) { // ignore if this texture has no glyphs
 				float[] vertices = pageVertices[j];
 				spriteBatch.draw(regions.get(j).getTexture(), vertices, 0, idx[j]);
 			}
+		}
+		// Draw icons.
+		for (int i = 0, n = iconVertices.size; i < n; i++) {
+			spriteBatch.draw(iconTextures.get(i), iconVertices.get(i), 0, 20);
 		}
 	}
 
@@ -310,9 +348,13 @@ public class BitmapFontCache {
 		y = 0;
 		pooledLayouts.flush();
 		layouts.clear();
+		iconVertices.clear();
+		iconTextures.clear();
 		for (int i = 0, n = idx.length; i < n; i++) {
 			if (pageGlyphIndices != null) pageGlyphIndices[i].clear();
+			if (pageStrokeGlyphIndices != null) pageStrokeGlyphIndices[i].clear();
 			idx[i] = 0;
+			strokeIdx[i] = 0;
 		}
 	}
 
@@ -351,6 +393,16 @@ public class BitmapFontCache {
 			System.arraycopy(vertices, 0, newVertices, 0, idx[page]);
 			pageVertices[page] = newVertices;
 		}
+
+		int strokeVertexCount = strokeIdx[page] + glyphCount * 160; // 8 offsets * 20 floats per glyph
+		float[] strokeVertices = pageStrokeVertices[page];
+		if (strokeVertices == null) {
+			pageStrokeVertices[page] = new float[strokeVertexCount];
+		} else if (strokeVertices.length < strokeVertexCount) {
+			float[] newStrokeVertices = new float[strokeVertexCount];
+			System.arraycopy(strokeVertices, 0, newStrokeVertices, 0, strokeIdx[page]);
+			pageStrokeVertices[page] = newStrokeVertices;
+		}
 	}
 
 	private void setPageCount (int pageCount) {
@@ -358,9 +410,17 @@ public class BitmapFontCache {
 		System.arraycopy(pageVertices, 0, newPageVertices, 0, pageVertices.length);
 		pageVertices = newPageVertices;
 
+		float[][] newPageStrokeVertices = new float[pageCount][];
+		System.arraycopy(pageStrokeVertices, 0, newPageStrokeVertices, 0, pageStrokeVertices.length);
+		pageStrokeVertices = newPageStrokeVertices;
+
 		int[] newIdx = new int[pageCount];
 		System.arraycopy(idx, 0, newIdx, 0, idx.length);
 		idx = newIdx;
+
+		int[] newStrokeIdx = new int[pageCount];
+		System.arraycopy(strokeIdx, 0, newStrokeIdx, 0, strokeIdx.length);
+		strokeIdx = newStrokeIdx;
 
 		IntArray[] newPageGlyphIndices = new IntArray[pageCount];
 		int pageGlyphIndicesLength = 0;
@@ -371,6 +431,16 @@ public class BitmapFontCache {
 		for (int i = pageGlyphIndicesLength; i < pageCount; i++)
 			newPageGlyphIndices[i] = new IntArray();
 		pageGlyphIndices = newPageGlyphIndices;
+
+		IntArray[] newPageStrokeGlyphIndices = new IntArray[pageCount];
+		int pageStrokeGlyphIndicesLength = 0;
+		if (pageStrokeGlyphIndices != null) {
+			pageStrokeGlyphIndicesLength = pageStrokeGlyphIndices.length;
+			System.arraycopy(pageStrokeGlyphIndices, 0, newPageStrokeGlyphIndices, 0, pageStrokeGlyphIndices.length);
+		}
+		for (int i = pageStrokeGlyphIndicesLength; i < pageCount; i++)
+			newPageStrokeGlyphIndices[i] = new IntArray();
+		pageStrokeGlyphIndices = newPageStrokeGlyphIndices;
 
 		tempGlyphCount = new int[pageCount];
 	}
@@ -388,25 +458,107 @@ public class BitmapFontCache {
 		IntArray colors = layout.colors;
 		int colorsIndex = 0, nextColorGlyphIndex = 0, glyphIndex = 0;
 		float lastColorFloatBits = 0;
+
+		IntArray strokeColors = layout.strokeColors;
+		FloatArray strokeWidths = layout.strokeWidths;
+		int strokeIndex = 0, nextStrokeGlyphIndex = 0;
+		float lastStrokeColorFloatBits = 0;
+		float lastStrokeWidth = 0;
+		boolean hasStroke = strokeColors.size > 0;
+
 		for (int i = 0; i < runCount; i++) {
 			GlyphRun run = layout.runs.get(i);
 			Object[] glyphs = run.glyphs.items;
 			float[] xAdvances = run.xAdvances.items;
 			float gx = x + run.x, gy = y + run.y;
 			for (int ii = 0, nn = run.glyphs.size; ii < nn; ii++) {
-				if (glyphIndex++ == nextColorGlyphIndex) {
+				Glyph glyph = (Glyph)glyphs[ii];
+				if (glyphIndex == nextColorGlyphIndex) {
 					lastColorFloatBits = NumberUtils.intToFloatColor(colors.get(++colorsIndex));
 					nextColorGlyphIndex = ++colorsIndex < colors.size ? colors.get(colorsIndex) : -1;
 				}
+				if (hasStroke && glyphIndex == nextStrokeGlyphIndex) {
+					lastStrokeColorFloatBits = NumberUtils.intToFloatColor(strokeColors.get(++strokeIndex));
+					lastStrokeWidth = strokeWidths.get(++strokeIndex);
+					nextStrokeGlyphIndex = ++strokeIndex < strokeColors.size ? strokeColors.get(strokeIndex) : -1;
+				}
 				gx += xAdvances[ii];
-				addGlyph((Glyph)glyphs[ii], gx, gy, lastColorFloatBits);
+				if (hasStroke && lastStrokeWidth > 0) {
+					addStrokeGlyph(glyph, gx, gy, lastStrokeColorFloatBits, lastStrokeWidth);
+				}
+				addGlyph(glyph, gx, gy, lastColorFloatBits);
+				glyphIndex++;
 			}
 		}
 
 		currentTint = Color.WHITE_FLOAT_BITS; // Cached glyphs have changed, reset the current tint.
 	}
 
+	private void addStrokeGlyph (Glyph glyph, float x, float y, float color, float strokeWidth) {
+		if (glyph.isIcon) return; // Icons don't have strokes.
+
+		final float scaleX = font.data.scaleX, scaleY = font.data.scaleY;
+		x += glyph.xoffset * scaleX;
+		y += glyph.yoffset * scaleY;
+		float width = glyph.width * scaleX, height = glyph.height * scaleY;
+		final float u = glyph.u, u2 = glyph.u2, v = glyph.v, v2 = glyph.v2;
+
+		if (integer) {
+			x = Math.round(x);
+			y = Math.round(y);
+			width = Math.round(width);
+			height = Math.round(height);
+		}
+
+		float[][] offsets = {
+			{-strokeWidth, 0}, {strokeWidth, 0}, {0, -strokeWidth}, {0, strokeWidth},
+			{-strokeWidth, -strokeWidth}, {strokeWidth, -strokeWidth}, {-strokeWidth, strokeWidth}, {strokeWidth, strokeWidth}
+		};
+
+		for (float[] offset : offsets) {
+			float ox = x + offset[0];
+			float oy = y + offset[1];
+			float x2 = ox + width, y2 = oy + height;
+
+			final int page = glyph.page;
+			int idx = strokeIdx[page];
+			strokeIdx[page] += 20;
+
+			if (pageStrokeGlyphIndices != null) pageStrokeGlyphIndices[page].add(glyphCount);
+
+			final float[] vertices = pageStrokeVertices[page];
+			vertices[idx++] = ox;
+			vertices[idx++] = oy;
+			vertices[idx++] = color;
+			vertices[idx++] = u;
+			vertices[idx++] = v;
+
+			vertices[idx++] = ox;
+			vertices[idx++] = y2;
+			vertices[idx++] = color;
+			vertices[idx++] = u;
+			vertices[idx++] = v2;
+
+			vertices[idx++] = x2;
+			vertices[idx++] = y2;
+			vertices[idx++] = color;
+			vertices[idx++] = u2;
+			vertices[idx++] = v2;
+
+			vertices[idx++] = x2;
+			vertices[idx++] = oy;
+			vertices[idx++] = color;
+			vertices[idx++] = u2;
+			vertices[idx] = v;
+		}
+	}
+
 	private void addGlyph (Glyph glyph, float x, float y, float color) {
+		if (glyph.isIcon) {
+			addIconGlyph(glyph, x, y, color);
+			return;
+		}
+
 		final float scaleX = font.data.scaleX, scaleY = font.data.scaleY;
 		x += glyph.xoffset * scaleX;
 		y += glyph.yoffset * scaleY;
@@ -451,6 +603,51 @@ public class BitmapFontCache {
 		vertices[idx++] = color;
 		vertices[idx++] = u2;
 		vertices[idx] = v;
+	}
+
+	private void addIconGlyph (Glyph glyph, float x, float y, float color) {
+		final float scaleX = font.data.scaleX, scaleY = font.data.scaleY;
+		x += glyph.xoffset * scaleX;
+		y += glyph.yoffset * scaleY;
+		float width = glyph.width * scaleX, height = glyph.height * scaleY;
+
+		if (integer) {
+			x = Math.round(x);
+			y = Math.round(y);
+			width = Math.round(width);
+			height = Math.round(height);
+		}
+		final float x2 = x + width, y2 = y + height;
+
+		float[] vertices = new float[20];
+		int idx = 0;
+		vertices[idx++] = x;
+		vertices[idx++] = y;
+		vertices[idx++] = color;
+		vertices[idx++] = glyph.u;
+		vertices[idx++] = glyph.v;
+
+		vertices[idx++] = x;
+		vertices[idx++] = y2;
+		vertices[idx++] = color;
+		vertices[idx++] = glyph.u;
+		vertices[idx++] = glyph.v2;
+
+		vertices[idx++] = x2;
+		vertices[idx++] = y2;
+		vertices[idx++] = color;
+		vertices[idx++] = glyph.u2;
+		vertices[idx++] = glyph.v2;
+
+		vertices[idx++] = x2;
+		vertices[idx++] = y;
+		vertices[idx++] = color;
+		vertices[idx++] = glyph.u2;
+		vertices[idx] = glyph.v;
+
+		iconVertices.add(vertices);
+		iconTextures.add(glyph.iconRegion.getTexture());
+		glyphCount++;
 	}
 
 	/** Clears any cached glyphs and adds glyphs for the specified text.
