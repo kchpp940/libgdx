@@ -252,10 +252,13 @@ public abstract class BaseTmjMapLoader<P extends BaseTiledMapLoader.Parameters> 
 			for (int y = 0; y < height; y++) {
 				for (int x = 0; x < width; x++) {
 					int id = ids[y * width + x];
+					boolean flipHorizontally = ((id & FLAG_FLIP_HORIZONTALLY) != 0);
+					boolean flipVertically = ((id & FLAG_FLIP_VERTICALLY) != 0);
+					boolean flipDiagonally = ((id & FLAG_FLIP_DIAGONALLY) != 0);
 
 					TiledMapTile tile = tileSets.getTile(id & ~MASK_CLEAR);
 					if (tile != null) {
-						Cell cell = createTileLayerCell(id);
+						Cell cell = createTileLayerCell(flipHorizontally, flipVertically, flipDiagonally);
 						cell.setTile(tile);
 						layer.setCell(x, flipY ? height - 1 - y : y, cell);
 					}
@@ -417,37 +420,20 @@ public abstract class BaseTmjMapLoader<P extends BaseTiledMapLoader.Parameters> 
 			String gid;
 			if ((gid = element.getString("gid", null)) != null) {
 				int id = (int)Long.parseLong(gid);
+				boolean flipHorizontally = ((id & FLAG_FLIP_HORIZONTALLY) != 0);
+				boolean flipVertically = ((id & FLAG_FLIP_VERTICALLY) != 0);
 
 				TiledMapTile tile = map.getTileSets().getTile(id & ~MASK_CLEAR);
-				TileTransform tileTransform = TileTransform.fromTiledGid(id);
-				TiledMapTileMapObject tiledMapTileMapObject = new TiledMapTileMapObject(tile, tileTransform);
+				TiledMapTileMapObject tiledMapTileMapObject = new TiledMapTileMapObject(tile, flipHorizontally, flipVertically);
 				TextureRegion textureRegion = tiledMapTileMapObject.getTextureRegion();
 				tiledMapTileMapObject.getProperties().put("gid", id);
-
-				float objectWidth = element.getFloat("width", textureRegion.getRegionWidth());
-				float objectHeight = element.getFloat("height", textureRegion.getRegionHeight());
-
-				float originX = 0;
-				float originY = 0;
-
-				if (tileTransform.isSizeSwapped()) {
-					float temp = objectWidth;
-					objectWidth = objectHeight;
-					objectHeight = temp;
-				}
-
 				tiledMapTileMapObject.setX(x);
 				tiledMapTileMapObject.setY(flipY ? y : y - height);
+				float objectWidth = element.getFloat("width", textureRegion.getRegionWidth());
+				float objectHeight = element.getFloat("height", textureRegion.getRegionHeight());
 				tiledMapTileMapObject.setScaleX(scaleX * (objectWidth / textureRegion.getRegionWidth()));
 				tiledMapTileMapObject.setScaleY(scaleY * (objectHeight / textureRegion.getRegionHeight()));
-				tiledMapTileMapObject.setOriginX(originX);
-				tiledMapTileMapObject.setOriginY(originY);
-
-				float tileRotation = tileTransform.getRotationAngle();
-				float objectRotation = element.getFloat("rotation", 0);
-				tiledMapTileMapObject.setRotation(tileRotation + objectRotation);
-
-				tiledMapTileMapObject.getProperties().put("tileTransform", tileTransform);
+				tiledMapTileMapObject.setRotation(element.getFloat("rotation", 0));
 				object = tiledMapTileMapObject;
 			} else {
 				object = new RectangleMapObject(x, flipY ? y - height : y, width, height);

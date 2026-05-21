@@ -20,7 +20,6 @@ import com.badlogic.gdx.graphics.g2d.TextureRegion;
 import com.badlogic.gdx.maps.MapObject;
 import com.badlogic.gdx.maps.objects.TextureMapObject;
 import com.badlogic.gdx.maps.tiled.TiledMapTile;
-import com.badlogic.gdx.maps.tiled.TileTransform;
 import com.badlogic.gdx.maps.tiled.tiles.AnimatedTiledMapTile;
 import com.badlogic.gdx.maps.tiled.tiles.StaticTiledMapTile;
 
@@ -30,66 +29,35 @@ import com.badlogic.gdx.maps.tiled.tiles.StaticTiledMapTile;
  * @author Daniel Holderbaum */
 public class TiledMapTileMapObject extends TextureMapObject {
 
-	private final TileTransform tileTransform = new TileTransform();
+	private boolean flipHorizontally;
+	private boolean flipVertically;
 
 	private TiledMapTile tile;
 
 	public TiledMapTileMapObject (TiledMapTile tile, boolean flipHorizontally, boolean flipVertically) {
-		this.tileTransform.setFlipHorizontally(flipHorizontally);
-		this.tileTransform.setFlipVertically(flipVertically);
+		this.flipHorizontally = flipHorizontally;
+		this.flipVertically = flipVertically;
 		this.tile = tile;
 
 		TextureRegion textureRegion = new TextureRegion(tile.getTextureRegion());
 		textureRegion.flip(flipHorizontally, flipVertically);
 		setTextureRegion(textureRegion);
-	}
-
-	public TiledMapTileMapObject (TiledMapTile tile, boolean flipHorizontally, boolean flipVertically,
-		boolean flipDiagonally) {
-		this.tileTransform.set(flipHorizontally, flipVertically, 0);
-		this.tileTransform.setFlipDiagonally(flipDiagonally);
-		this.tile = tile;
-
-		TextureRegion textureRegion = new TextureRegion(tile.getTextureRegion());
-		textureRegion.flip(flipHorizontally, flipVertically);
-		setTextureRegion(textureRegion);
-	}
-
-	public TiledMapTileMapObject (TiledMapTile tile, TileTransform transform) {
-		this.tileTransform.set(transform);
-		this.tile = tile;
-
-		TextureRegion textureRegion = new TextureRegion(tile.getTextureRegion());
-		textureRegion.flip(transform.getFlipHorizontally(), transform.getFlipVertically());
-		setTextureRegion(textureRegion);
-	}
-
-	public TileTransform getTileTransform () {
-		return tileTransform;
 	}
 
 	public boolean isFlipHorizontally () {
-		return tileTransform.getFlipHorizontally();
+		return flipHorizontally;
 	}
 
 	public void setFlipHorizontally (boolean flipHorizontally) {
-		tileTransform.setFlipHorizontally(flipHorizontally);
+		this.flipHorizontally = flipHorizontally;
 	}
 
 	public boolean isFlipVertically () {
-		return tileTransform.getFlipVertically();
+		return flipVertically;
 	}
 
 	public void setFlipVertically (boolean flipVertically) {
-		tileTransform.setFlipVertically(flipVertically);
-	}
-
-	public boolean isFlipDiagonally () {
-		return tileTransform.getFlipDiagonally();
-	}
-
-	public void setFlipDiagonally (boolean flipDiagonally) {
-		tileTransform.setFlipDiagonally(flipDiagonally);
+		this.flipVertically = flipVertically;
 	}
 
 	public TiledMapTile getTile () {

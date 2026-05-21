@@ -177,9 +177,11 @@ public class Lwjgl3Application implements Lwjgl3ApplicationBase {
 					currentWindow = window;
 				}
 				if (targetFramerate == -2) targetFramerate = window.getConfig().foregroundFPS;
+				audio.setCurrentWindowContext(window.getWindowHandle());
 				synchronized (lifecycleListeners) {
 					haveWindowsRendered |= window.update();
 				}
+				audio.clearCurrentWindowContext();
 				if (window.shouldClose()) {
 					closedWindows.add(window);
 				}
@@ -218,6 +220,20 @@ public class Lwjgl3Application implements Lwjgl3ApplicationBase {
 				}
 				closedWindow.dispose();
 
+				// Safety net: stop and release any Music instances and OpenAL sources that the window's
+				// ApplicationListener failed to dispose of itself.
+				audio.disposeWindow(closedWindow.getWindowHandle());
+
+				if (currentWindow == closedWindow) {
+					currentWindow = null;
+					Gdx.graphics = null;
+					Gdx.gl32 = null;
+					Gdx.gl31 = null;
+					Gdx.gl30 = null;
+					Gdx.gl20 = null;
+					Gdx.gl = null;
+					Gdx.input = null;
+				}
 				windows.removeValue(closedWindow, false);
 			}
 
@@ -246,6 +262,7 @@ public class Lwjgl3Application implements Lwjgl3ApplicationBase {
 			window.dispose();
 		}
 		windows.clear();
+		currentWindow = null;
 	}
 
 	protected void cleanup () {
