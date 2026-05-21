@@ -17,26 +17,16 @@
 package com.badlogic.gdx.assets;
 
 import com.badlogic.gdx.files.FileHandle;
-import com.badlogic.gdx.utils.ObjectSet;
 
 /** Describes an asset to be loaded by its filename, type and {@link AssetLoaderParameters}. Instances of this are used in
  * {@link AssetLoadingTask} to load the actual asset.
  * @author mzechner */
 public class AssetDescriptor<T> {
-	public static final int PRIORITY_LOW = 0;
-	public static final int PRIORITY_NORMAL = 1;
-	public static final int PRIORITY_HIGH = 2;
-	public static final int PRIORITY_CRITICAL = 3;
-
 	public final String fileName;
 	public final Class<T> type;
 	public final AssetLoaderParameters params;
 	/** The resolved file. May be null if the fileName has not been resolved yet. */
 	public FileHandle file;
-
-	public int priority = PRIORITY_NORMAL;
-
-	public ObjectSet<String> tags;
 
 	public AssetDescriptor (String fileName, Class<T> assetType) {
 		this(fileName, assetType, null);
@@ -61,38 +51,12 @@ public class AssetDescriptor<T> {
 		this.params = params;
 	}
 
-	public AssetDescriptor<T> setPriority (int priority) {
-		this.priority = priority;
-		return this;
-	}
-
-	public AssetDescriptor<T> setTags (ObjectSet<String> tags) {
-		this.tags = tags;
-		return this;
-	}
-
-	public AssetDescriptor<T> addTag (String tag) {
-		if (tags == null) tags = new ObjectSet<String>();
-		tags.add(tag);
-		return this;
-	}
-
-	public boolean hasTag (String tag) {
-		return tags != null && tags.contains(tag);
-	}
-
 	@Override
 	public String toString () {
 		StringBuilder sb = new StringBuilder();
 		sb.append(fileName);
 		sb.append(", ");
 		sb.append(type.getName());
-		sb.append(", priority: ");
-		sb.append(priority);
-		if (tags != null && tags.size > 0) {
-			sb.append(", tags: ");
-			sb.append(tags);
-		}
 		return sb.toString();
 	}
 }

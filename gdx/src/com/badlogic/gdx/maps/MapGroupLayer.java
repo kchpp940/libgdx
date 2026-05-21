@@ -34,4 +34,16 @@ public class MapGroupLayer extends MapLayer {
 			child.invalidateRenderOffset();
 		}
 	}
+
+	@Override
+	public boolean updateTransition (float deltaSeconds) {
+		boolean inProgress = super.updateTransition(deltaSeconds);
+		for (int i = 0; i < layers.size(); i++) {
+			MapLayer child = layers.get(i);
+			if (child.updateTransition(deltaSeconds)) {
+				inProgress = true;
+			}
+		}
+		return inProgress;
+	}
 }

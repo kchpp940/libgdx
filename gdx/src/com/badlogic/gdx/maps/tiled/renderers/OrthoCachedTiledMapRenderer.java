@@ -25,6 +25,7 @@ import com.badlogic.gdx.graphics.OrthographicCamera;
 import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.g2d.SpriteCache;
 import com.badlogic.gdx.graphics.g2d.TextureRegion;
+import com.badlogic.gdx.maps.MapGroupLayer;
 import com.badlogic.gdx.maps.MapLayer;
 import com.badlogic.gdx.maps.MapLayers;
 import com.badlogic.gdx.maps.MapObject;
@@ -36,13 +37,15 @@ import com.badlogic.gdx.maps.tiled.TiledMapTileLayer;
 import com.badlogic.gdx.maps.tiled.TiledMapTileLayer.Cell;
 import com.badlogic.gdx.math.Matrix4;
 import com.badlogic.gdx.math.Rectangle;
+import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.Disposable;
+import com.badlogic.gdx.utils.IdentityMap;
 
 /** Renders ortho tiles by caching geometry on the GPU. How much is cached is controlled by {@link #setOverCache(float)}. When the
  * view reaches the edge of the cached tiles, the cache is rebuilt at the new view position.
  * <p>
- * This class may have poor performance when tiles are often changed dynamically, since the cache must be rebuilt after each
- * change.
+ * This class supports dynamic layer properties (opacity, z-index, visibility) with per-layer cache invalidation. Only layers with
+ * changed state are re-cached, not the entire map. Group layers are automatically flattened.
  * @author Justin Shapcott
  * @author Nathan Sweet */
 public class OrthoCachedTiledMapRenderer implements TiledMapRenderer, Disposable {
@@ -61,9 +64,30 @@ public class OrthoCachedTiledMapRenderer implements TiledMapRenderer, Disposable
 
 	protected float overCache = 0.50f;
 	protected float maxTileWidth, maxTileHeight;
-	protected boolean cached;
+	protected boolean viewCached;
 	protected int count;
 	protected boolean canCacheMoreN, canCacheMoreE, canCacheMoreW, canCacheMoreS;
+
+	protected boolean zIndexSorting = false;
+
+	/** Holds per-layer cache state */
+	protected static class LayerCacheEntry {
+		int cacheId = -1;
+		boolean needsRebuild = true;
+		final MapLayer layer;
+
+		LayerCacheEntry (MapLayer layer) {
+			this.layer = layer;
+		}
+	}
+
+	/** Flattened list of all layers (including children from group layers) in natural order */
+	protected final Array<MapLayer> flattenedLayers = new Array<MapLayer>();
+	/** Maps layer identity to its cache entry for O(1) lookup */
+	protected final IdentityMap<MapLayer, LayerCacheEntry> layerCacheMap = new IdentityMap<MapLayer, LayerCacheEntry>();
+	/** Layers sorted by z-index (lazy initialized, rebuilt when z-index changes) */
+	protected final Array<MapLayer> sortedLayers = new Array<MapLayer>();
+	protected boolean sortedLayersDirty = true;
 
 	/** Creates a renderer with a unit scale of 1 and cache size of 2000. */
 	public OrthoCachedTiledMapRenderer (TiledMap map) {
@@ -80,6 +104,105 @@ public class OrthoCachedTiledMapRenderer implements TiledMapRenderer, Disposable
 		this.map = map;
 		this.unitScale = unitScale;
 		spriteCache = new SpriteCache(cacheSize, true);
+		rebuildLayerList();
+	}
+
+	/** Recursively flattens all layers including group layer children and rebuilds cache mappings.
+	 * This is called whenever the layer structure changes. */
+	protected void rebuildLayerList () {
+		flattenedLayers.clear();
+		layerCacheMap.clear();
+		sortedLayersDirty = true;
+		flattenLayers(map.getLayers(), flattenedLayers);
+		for (MapLayer layer : flattenedLayers) {
+			LayerCacheEntry entry = new LayerCacheEntry(layer);
+			layerCacheMap.put(layer, entry);
+		}
+		invalidateViewCache();
+	}
+
+	/** Recursively flattens all layers including group layer children.
+	 * @param layers The layers to flatten
+	 * @param out The output array to collect flattened layers */
+	protected void flattenLayers (Iterable<MapLayer> layers, Array<MapLayer> out) {
+		for (MapLayer layer : layers) {
+			if (layer instanceof MapGroupLayer) {
+				MapGroupLayer group = (MapGroupLayer)layer;
+				flattenLayers(group.getLayers(), out);
+			} else {
+				out.add(layer);
+			}
+		}
+	}
+
+	/** Recursively collects layers from the given original indices, expanding group layers.
+	 * @param layerIndices original layer indices from the map
+	 * @param out the output array to collect layers */
+	protected void collectLayersForIndices (int[] layerIndices, Array<MapLayer> out) {
+		MapLayers mapLayers = map.getLayers();
+		for (int idx : layerIndices) {
+			if (idx >= 0 && idx < mapLayers.getCount()) {
+				MapLayer layer = mapLayers.get(idx);
+				if (layer instanceof MapGroupLayer) {
+					flattenLayers(((MapGroupLayer)layer).getLayers(), out);
+				} else {
+					out.add(layer);
+				}
+			}
+		}
+	}
+
+	/** Returns layers sorted by z-index. Rebuilds the sorted list if dirty.
+	 * @return array of all layers sorted by z-index */
+	protected Array<MapLayer> getSortedLayers () {
+		if (sortedLayersDirty) {
+			sortedLayers.clear();
+			sortedLayers.addAll(flattenedLayers);
+			sortedLayers.sort(new java.util.Comparator<MapLayer>() {
+				@Override
+				public int compare (MapLayer a, MapLayer b) {
+					return Float.compare(a.getZIndex(), b.getZIndex());
+				}
+			});
+			sortedLayersDirty = false;
+		}
+		return sortedLayers;
+	}
+
+	/** Checks all layers for dirty state and marks them for rebuild.
+	 * @return true if any layer needs rebuilding */
+	protected boolean checkLayersDirty () {
+		boolean anyDirty = false;
+		for (LayerCacheEntry entry : layerCacheMap.values()) {
+			if (entry.layer.isDirty()) {
+				entry.needsRebuild = true;
+				entry.layer.clearDirty();
+				anyDirty = true;
+			}
+		}
+		return anyDirty;
+	}
+
+	/** Invalidates the entire view cache, requiring a full rebuild. */
+	public void invalidateViewCache () {
+		viewCached = false;
+		for (LayerCacheEntry entry : layerCacheMap.values()) {
+			entry.needsRebuild = true;
+		}
+	}
+
+	/** Invalidates the cache for a specific layer only.
+	 * @param layer the layer to invalidate */
+	public void invalidateCache (MapLayer layer) {
+		LayerCacheEntry entry = layerCacheMap.get(layer);
+		if (entry != null) {
+			entry.needsRebuild = true;
+		}
+	}
+
+	/** Causes all caches to be rebuilt the next time they are rendered. */
+	public void invalidateCache () {
+		invalidateViewCache();
 	}
 
 	@Override
@@ -93,7 +216,7 @@ public class OrthoCachedTiledMapRenderer implements TiledMapRenderer, Disposable
 			(canCacheMoreS && viewBounds.y < cacheBounds.y - tolerance) || //
 			(canCacheMoreE && viewBounds.x + viewBounds.width > cacheBounds.x + cacheBounds.width + tolerance) || //
 			(canCacheMoreN && viewBounds.y + viewBounds.height > cacheBounds.y + cacheBounds.height + tolerance) //
-		) cached = false;
+		) invalidateViewCache();
 	}
 
 	@Override
@@ -109,13 +232,42 @@ public class OrthoCachedTiledMapRenderer implements TiledMapRenderer, Disposable
 			(canCacheMoreS && viewBounds.y < cacheBounds.y - tolerance) || //
 			(canCacheMoreE && viewBounds.x + viewBounds.width > cacheBounds.x + cacheBounds.width + tolerance) || //
 			(canCacheMoreN && viewBounds.y + viewBounds.height > cacheBounds.y + cacheBounds.height + tolerance) //
-		) cached = false;
+		) invalidateViewCache();
 	}
 
-	@Override
-	public void render () {
-		if (!cached) {
-			cached = true;
+	/** @return whether layers are rendered sorted by z-index */
+	public boolean isZIndexSorting () {
+		return zIndexSorting;
+	}
+
+	/** @param zIndexSorting whether to render layers sorted by z-index instead of natural order */
+	public void setZIndexSorting (boolean zIndexSorting) {
+		this.zIndexSorting = zIndexSorting;
+	}
+
+	/** Updates all layer opacity transitions. Should be called once per frame before render().
+	 * Any layer with an active transition will be marked dirty for cache rebuild.
+	 * @param deltaSeconds time elapsed since last update in seconds */
+	public void updateTransitions (float deltaSeconds) {
+		for (MapLayer layer : flattenedLayers) {
+			if (layer.updateTransition(deltaSeconds)) {
+				// Transition still in progress - mark for rebuild
+				LayerCacheEntry entry = layerCacheMap.get(layer);
+				if (entry != null) {
+					entry.needsRebuild = true;
+				}
+			}
+		}
+	}
+
+	/** Rebuilds cache entries for dirty layers and the view area if needed. */
+	protected void rebuildDirtyCaches () {
+		boolean viewNeedsRebuild = !viewCached;
+		boolean layersNeedRebuild = checkLayersDirty();
+
+		// If view moved, full rebuild required
+		if (viewNeedsRebuild) {
+			viewCached = true;
 			count = 0;
 			spriteCache.clear();
 
@@ -126,72 +278,92 @@ public class OrthoCachedTiledMapRenderer implements TiledMapRenderer, Disposable
 			cacheBounds.width = viewBounds.width + extraWidth * 2;
 			cacheBounds.height = viewBounds.height + extraHeight * 2;
 
-			for (MapLayer layer : map.getLayers()) {
+			// Mark all layers for rebuild since view changed
+			for (LayerCacheEntry entry : layerCacheMap.values()) {
+				entry.needsRebuild = true;
+			}
+		}
+
+		// Rebuild only dirty layers
+		for (MapLayer layer : flattenedLayers) {
+			LayerCacheEntry entry = layerCacheMap.get(layer);
+			if (entry != null && entry.needsRebuild) {
 				spriteCache.beginCache();
 				if (layer instanceof TiledMapTileLayer) {
 					renderTileLayer((TiledMapTileLayer)layer);
 				} else if (layer instanceof TiledMapImageLayer) {
 					renderImageLayer((TiledMapImageLayer)layer);
 				}
-				spriteCache.endCache();
+				entry.cacheId = spriteCache.endCache();
+				entry.needsRebuild = false;
 			}
 		}
+	}
+
+	@Override
+	public void render () {
+		// Rebuild any dirty caches first
+		rebuildDirtyCaches();
 
 		if (blending) {
 			Gdx.gl.glEnable(GL20.GL_BLEND);
 			Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA);
 		}
 		spriteCache.begin();
-		MapLayers mapLayers = map.getLayers();
-		for (int i = 0, j = mapLayers.getCount(); i < j; i++) {
-			MapLayer layer = mapLayers.get(i);
-			if (layer.isVisible()) {
-				spriteCache.draw(i);
+
+		// Choose layer order based on z-index sorting flag
+		Array<MapLayer> layersToRender = zIndexSorting ? getSortedLayers() : flattenedLayers;
+
+		// Render each visible layer
+		for (MapLayer layer : layersToRender) {
+			if (!layer.isVisible()) continue;
+
+			LayerCacheEntry entry = layerCacheMap.get(layer);
+			if (entry != null && entry.cacheId >= 0) {
+				spriteCache.draw(entry.cacheId);
 				renderObjects(layer);
 			}
 		}
+
 		spriteCache.end();
 		if (blending) Gdx.gl.glDisable(GL20.GL_BLEND);
 	}
 
 	@Override
 	public void render (int[] layers) {
-		if (!cached) {
-			cached = true;
-			count = 0;
-			spriteCache.clear();
-
-			final float extraWidth = viewBounds.width * overCache;
-			final float extraHeight = viewBounds.height * overCache;
-			cacheBounds.x = viewBounds.x - extraWidth;
-			cacheBounds.y = viewBounds.y - extraHeight;
-			cacheBounds.width = viewBounds.width + extraWidth * 2;
-			cacheBounds.height = viewBounds.height + extraHeight * 2;
-
-			for (MapLayer layer : map.getLayers()) {
-				spriteCache.beginCache();
-				if (layer instanceof TiledMapTileLayer) {
-					renderTileLayer((TiledMapTileLayer)layer);
-				} else if (layer instanceof TiledMapImageLayer) {
-					renderImageLayer((TiledMapImageLayer)layer);
-				}
-				spriteCache.endCache();
-			}
-		}
+		// Rebuild any dirty caches first
+		rebuildDirtyCaches();
 
 		if (blending) {
 			Gdx.gl.glEnable(GL20.GL_BLEND);
 			Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA);
 		}
 		spriteCache.begin();
-		MapLayers mapLayers = map.getLayers();
-		for (int i : layers) {
-			MapLayer layer = mapLayers.get(i);
-			if (layer.isVisible()) {
-				spriteCache.draw(i);
+
+		// Collect and optionally sort layers for the given indices
+		Array<MapLayer> layersToRender = new Array<MapLayer>();
+		collectLayersForIndices(layers, layersToRender);
+
+		if (zIndexSorting) {
+			layersToRender.sort(new java.util.Comparator<MapLayer>() {
+				@Override
+				public int compare (MapLayer a, MapLayer b) {
+					return Float.compare(a.getZIndex(), b.getZIndex());
+				}
+			});
+		}
+
+		// Render each visible layer
+		for (MapLayer layer : layersToRender) {
+			if (!layer.isVisible()) continue;
+
+			LayerCacheEntry entry = layerCacheMap.get(layer);
+			if (entry != null && entry.cacheId >= 0) {
+				spriteCache.draw(entry.cacheId);
 				renderObjects(layer);
 			}
 		}
+
 		spriteCache.end();
 		if (blending) Gdx.gl.glDisable(GL20.GL_BLEND);
 	}
@@ -199,7 +371,9 @@ public class OrthoCachedTiledMapRenderer implements TiledMapRenderer, Disposable
 	@Override
 	public void renderObjects (MapLayer layer) {
 		for (MapObject object : layer.getObjects()) {
-			renderObject(object);
+			if (object.isVisible()) {
+				renderObject(object);
+			}
 		}
 	}
 
@@ -493,14 +667,9 @@ public class OrthoCachedTiledMapRenderer implements TiledMapRenderer, Disposable
 		}
 	}
 
-	/** Causes the cache to be rebuilt the next time it is rendered. */
-	public void invalidateCache () {
-		cached = false;
-	}
-
 	/** Returns true if tiles are currently cached. */
 	public boolean isCached () {
-		return cached;
+		return viewCached;
 	}
 
 	/** Sets the percentage of the view that is cached in each direction. Default is 0.5.
