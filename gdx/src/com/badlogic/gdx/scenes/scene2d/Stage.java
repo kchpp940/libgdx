@@ -37,7 +37,6 @@ import com.badlogic.gdx.scenes.scene2d.ui.Table;
 import com.badlogic.gdx.scenes.scene2d.ui.Table.Debug;
 import com.badlogic.gdx.scenes.scene2d.utils.FocusListener;
 import com.badlogic.gdx.scenes.scene2d.utils.FocusListener.FocusEvent;
-import com.badlogic.gdx.scenes.scene2d.utils.FocusManager;
 import com.badlogic.gdx.scenes.scene2d.utils.ScissorStack;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.Disposable;
@@ -83,14 +82,10 @@ public class Stage extends InputAdapter implements Disposable {
 	final SnapshotArray<TouchFocus> touchFocuses = new SnapshotArray<>(true, 4, TouchFocus[]::new);
 	private boolean actionsRequestRendering = true;
 
-	private @Null FocusManager focusManager;
-
 	private ShapeRenderer debugShapes;
 	private boolean debugInvisible, debugAll, debugUnderMouse, debugParentUnderMouse;
 	private Debug debugTableUnderMouse = Debug.none;
 	private final Color debugColor = new Color(0, 1, 0, 0.85f);
-
-	private ShapeRenderer focusShapes;
 
 	/** Creates a stage with a {@link ScalingViewport} set to {@link Scaling#stretch}. The stage will use its own {@link Batch}
 	 * which will be disposed when the stage is disposed. */
@@ -136,16 +131,7 @@ public class Stage extends InputAdapter implements Disposable {
 		batch.setProjectionMatrix(camera.combined);
 		batch.begin();
 		root.draw(batch, 1);
-		if (focusManager != null) focusManager.drawFocus(batch);
 		batch.end();
-
-		if (focusManager != null && focusManager.isDrawFocusStyle()) {
-			if (focusShapes == null) focusShapes = new ShapeRenderer();
-			focusShapes.setProjectionMatrix(camera.combined);
-			focusShapes.begin(ShapeRenderer.ShapeType.Line);
-			focusManager.drawFocusBorder(focusShapes);
-			focusShapes.end();
-		}
 
 		if (debug) drawDebug();
 	}
@@ -278,9 +264,7 @@ public class Stage extends InputAdapter implements Disposable {
 	}
 
 	/** Applies a touch down event to the stage and returns true if an actor in the scene {@link Event#handle() handled} the
-	 * event. If a {@link FocusManager} is attached and {@link FocusManager#isTouchToFocus() touch to focus} is
-	 * enabled, the hit actor (or the nearest {@link com.badlogic.gdx.scenes.scene2d.utils.Focusable} ascendant)
-	 * will receive keyboard focus. */
+	 * event. */
 	public boolean touchDown (int screenX, int screenY, int pointer, int button) {
 		if (!isInsideViewport(screenX, screenY)) return false;
 
@@ -299,7 +283,6 @@ public class Stage extends InputAdapter implements Disposable {
 		event.setButton(button);
 
 		Actor target = hit(tempCoords.x, tempCoords.y, true);
-		if (focusManager != null && target != null) focusManager.handleTouchDown(target);
 		if (target == null) {
 			if (root.getTouchable() == Touchable.enabled) root.fire(event);
 		} else
@@ -434,10 +417,7 @@ public class Stage extends InputAdapter implements Disposable {
 	}
 
 	/** Applies a key down event to the actor that has {@link Stage#setKeyboardFocus(Actor) keyboard focus}, if any, and returns
-	 * true if the event was {@link Event#handle() handled}. The event is first dispatched to the focused actor; if the actor
-	 * does not handle it, it is then offered to the {@link FocusManager} for navigation (Tab, arrows, D-pad). This allows
-	 * controls like {@link List} and {@link TextField} to consume direction keys for their own purposes before focus
-	 * traversal kicks in. */
+	 * true if the event was {@link Event#handle() handled}. */
 	public boolean keyDown (int keyCode) {
 		Actor target = keyboardFocus == null ? root : keyboardFocus;
 		InputEvent event = pools.obtain(InputEvent.class);
@@ -447,9 +427,7 @@ public class Stage extends InputAdapter implements Disposable {
 		target.fire(event);
 		boolean handled = event.isHandled();
 		pools.free(event);
-		if (handled) return true;
-		if (focusManager != null && focusManager.handleKeyDown(keyCode)) return true;
-		return false;
+		return handled;
 	}
 
 	/** Applies a key up event to the actor that has {@link Stage#setKeyboardFocus(Actor) keyboard focus}, if any, and returns true
@@ -890,7 +868,6 @@ public class Stage extends InputAdapter implements Disposable {
 		clear();
 		if (ownsBatch) batch.dispose();
 		if (debugShapes != null) debugShapes.dispose();
-		if (focusShapes != null) focusShapes.dispose();
 	}
 
 	/** Check if screen coordinates are inside the viewport's screen area. */
@@ -901,19 +878,6 @@ public class Stage extends InputAdapter implements Disposable {
 		int y1 = y0 + viewport.getScreenHeight();
 		screenY = Gdx.graphics.getHeight() - 1 - screenY;
 		return screenX >= x0 && screenX < x1 && screenY >= y0 && screenY < y1;
-	}
-
-	/** Returns the stage's {@link FocusManager}, or null if none has been attached. */
-	public @Null FocusManager getFocusManager () {
-		return focusManager;
-	}
-
-	/** Sets the {@link FocusManager} used to drive unified focus navigation for keyboard, D-pad, and touch.
-	 * Passing null detaches the current manager (and disposes its capture listener). */
-	public void setFocusManager (@Null FocusManager focusManager) {
-		if (this.focusManager == focusManager) return;
-		if (this.focusManager != null) this.focusManager.dispose();
-		this.focusManager = focusManager;
 	}
 
 	/** Internal class for managing touch focus. Public only for GWT.

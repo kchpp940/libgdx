@@ -39,8 +39,6 @@ import com.badlogic.gdx.scenes.scene2d.utils.ChangeListener.ChangeEvent;
 import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
 import com.badlogic.gdx.scenes.scene2d.utils.Disableable;
 import com.badlogic.gdx.scenes.scene2d.utils.Drawable;
-import com.badlogic.gdx.scenes.scene2d.utils.FocusStyle;
-import com.badlogic.gdx.scenes.scene2d.utils.Focusable;
 import com.badlogic.gdx.scenes.scene2d.utils.UIUtils;
 import com.badlogic.gdx.utils.Align;
 import com.badlogic.gdx.utils.Array;
@@ -67,7 +65,7 @@ import com.badlogic.gdx.utils.Timer.Task;
  * implementation will bring up the default IME.
  * @author mzechner
  * @author Nathan Sweet */
-public class TextField extends Widget implements Disableable, Styleable<TextField.TextFieldStyle>, Focusable {
+public class TextField extends Widget implements Disableable, Styleable<TextField.TextFieldStyle> {
 	static protected final char BACKSPACE = 8;
 	static protected final char CARRIAGE_RETURN = '\r';
 	static protected final char NEWLINE = '\n';
@@ -101,7 +99,6 @@ public class TextField extends Widget implements Disableable, Styleable<TextFiel
 	@Null TextFieldFilter filter;
 	OnscreenKeyboard keyboard = DEFAULT_ONSCREEN_KEYBOARD;
 	boolean focusTraversal = true, onlyFontChars = true, disabled;
-	private @Null FocusStyle focusStyle;
 	private int textHAlign = Align.left;
 	private float selectionX, selectionWidth;
 	private final Undo undo = new Undo(undoMax);
@@ -862,16 +859,6 @@ public class TextField extends Widget implements Disableable, Styleable<TextFiel
 
 	public boolean isDisabled () {
 		return disabled;
-	}
-
-	@Override
-	public @Null FocusStyle getFocusStyle () {
-		return focusStyle;
-	}
-
-	@Override
-	public void setFocusStyle (@Null FocusStyle focusStyle) {
-		this.focusStyle = focusStyle;
 	}
 
 	protected void moveCursor (boolean forward, boolean jump) {

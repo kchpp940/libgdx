@@ -37,8 +37,6 @@ import com.badlogic.gdx.scenes.scene2d.utils.ChangeListener.ChangeEvent;
 import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
 import com.badlogic.gdx.scenes.scene2d.utils.Disableable;
 import com.badlogic.gdx.scenes.scene2d.utils.Drawable;
-import com.badlogic.gdx.scenes.scene2d.utils.FocusStyle;
-import com.badlogic.gdx.scenes.scene2d.utils.Focusable;
 import com.badlogic.gdx.utils.Align;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.Null;
@@ -54,7 +52,7 @@ import com.badlogic.gdx.utils.Pool;
  * {@link SelectBoxStyle#background}.
  * @author mzechner
  * @author Nathan Sweet */
-public class SelectBox<T> extends Widget implements Disableable, Styleable<SelectBox.SelectBoxStyle>, Focusable {
+public class SelectBox<T> extends Widget implements Disableable, Styleable<SelectBox.SelectBoxStyle> {
 	static final Vector2 temp = new Vector2();
 
 	SelectBoxStyle style;
@@ -65,7 +63,6 @@ public class SelectBox<T> extends Widget implements Disableable, Styleable<Selec
 	boolean disabled;
 	private int alignment = Align.left;
 	boolean selectedPrefWidth;
-	private @Null FocusStyle focusStyle;
 
 	final ArraySelection<T> selection = new ArraySelection(items) {
 		public boolean fireChangeEvent () {
@@ -349,16 +346,6 @@ public class SelectBox<T> extends Widget implements Disableable, Styleable<Selec
 
 	public boolean isDisabled () {
 		return disabled;
-	}
-
-	@Override
-	public @Null FocusStyle getFocusStyle () {
-		return focusStyle;
-	}
-
-	@Override
-	public void setFocusStyle (@Null FocusStyle focusStyle) {
-		this.focusStyle = focusStyle;
 	}
 
 	public float getPrefWidth () {

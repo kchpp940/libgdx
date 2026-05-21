@@ -74,6 +74,7 @@ public class AssetManager implements Disposable {
 
 	final ObjectMap<Class, ObjectMap<String, AssetLoader>> loaders = new ObjectMap();
 	final Array<AssetDescriptor> loadQueue = new Array();
+	final ObjectMap<String, Array<AssetDescriptor>> tagToAssets = new ObjectMap();
 	final AsyncExecutor executor;
 
 	final Array<AssetLoadingTask> tasks = new Array();
@@ -403,10 +404,66 @@ public class AssetManager implements Disposable {
 		log.debug("Queued: " + assetDesc);
 	}
 
+	/** Adds the given asset to the loading queue of the AssetManager with a custom load method with priority support.
+	 * @param fileName the file name (interpretation depends on {@link AssetLoader})
+	 * @param type the type of the asset.
+	 * @param priority the load priority, higher priority loads first
+	 * @param parameter parameters for the AssetLoader. */
+	public synchronized <T> void load (String fileName, Class<T> type, int priority, AssetLoaderParameters<T> parameter) {
+		load(fileName, type, parameter);
+		AssetDescriptor desc = loadQueue.peek();
+		if (desc != null && desc.fileName.equals(fileName)) {
+			desc.priority = priority;
+		}
+	}
+
+	/** Adds the given asset to the loading queue of the AssetManager with priority and tags support.
+	 * @param fileName the file name (interpretation depends on {@link AssetLoader})
+	 * @param type the type of the asset.
+	 * @param priority the load priority, higher priority loads first
+	 * @param tags the tags for this asset, used for group management
+	 * @param parameter parameters for the AssetLoader. */
+	public synchronized <T> void load (String fileName, Class<T> type, int priority, ObjectSet<String> tags, AssetLoaderParameters<T> parameter) {
+		load(fileName, type, parameter);
+		AssetDescriptor desc = loadQueue.peek();
+		if (desc != null && desc.fileName.equals(fileName)) {
+			desc.priority = priority;
+			desc.tags = tags;
+			registerTags(desc);
+		}
+	}
+
+	/** Adds the given asset to the loading queue of the AssetManager with tags support.
+	 * @param fileName the file name (interpretation depends on {@link AssetLoader})
+	 * @param type the type of the asset.
+	 * @param tags the tags for this asset, used for group management
+	 * @param parameter parameters for the AssetLoader. */
+	public synchronized <T> void load (String fileName, Class<T> type, ObjectSet<String> tags, AssetLoaderParameters<T> parameter) {
+		load(fileName, type, parameter);
+		AssetDescriptor desc = loadQueue.peek();
+		if (desc != null && desc.fileName.equals(fileName)) {
+			desc.tags = tags;
+			registerTags(desc);
+		}
+	}
+
 	/** Adds the given asset to the loading queue of the AssetManager.
 	 * @param desc the {@link AssetDescriptor} */
 	public synchronized void load (AssetDescriptor desc) {
 		load(desc.fileName, desc.type, desc.params);
+		if (desc.priority != AssetDescriptor.PRIORITY_NORMAL) {
+			AssetDescriptor queuedDesc = loadQueue.peek();
+			if (queuedDesc != null && queuedDesc.fileName.equals(desc.fileName)) {
+				queuedDesc.priority = desc.priority;
+			}
+		}
+		if (desc.tags != null && desc.tags.size > 0) {
+			AssetDescriptor queuedDesc = loadQueue.peek();
+			if (queuedDesc != null && queuedDesc.fileName.equals(desc.fileName)) {
+				queuedDesc.tags = desc.tags;
+				registerTags(queuedDesc);
+			}
+		}
 	}
 
 	/** Updates the AssetManager for a single task. Returns if the current task is still being processed or there are no tasks,
@@ -505,6 +562,11 @@ public class AssetManager implements Disposable {
 		}
 		dependencies.add(dependendAssetDesc.fileName);
 
+		AssetDescriptor parentDesc = findAssetDescriptor(parentAssetFilename);
+		if (parentDesc != null) {
+			inheritFromParent(dependendAssetDesc, parentDesc);
+		}
+
 		// if the asset is already loaded, increase its reference count.
 		if (isLoaded(dependendAssetDesc.fileName)) {
 			log.debug("Dependency already loaded: " + dependendAssetDesc);
@@ -519,10 +581,104 @@ public class AssetManager implements Disposable {
 		}
 	}
 
+	/** Inherits tags and priority from parent to dependency.
+	 * Tags are merged (union), priority is the maximum of both. */
+	private void inheritFromParent (AssetDescriptor depDesc, AssetDescriptor parentDesc) {
+		// Inherit priority (take the highest)
+		if (parentDesc.priority > depDesc.priority) {
+			depDesc.priority = parentDesc.priority;
+		}
+
+		// Merge tags (union)
+		if (parentDesc.tags != null && parentDesc.tags.size > 0) {
+			if (depDesc.tags == null) {
+				depDesc.tags = new ObjectSet<String>();
+			}
+			for (Object tagObj : parentDesc.tags) {
+				String tag = (String)tagObj;
+				if (!depDesc.tags.contains(tag)) {
+					depDesc.tags.add(tag);
+				}
+			}
+			registerTags(depDesc);
+		}
+
+		// Update priority and tags for existing in-queue descriptors
+		for (AssetDescriptor queuedDesc : loadQueue) {
+			if (queuedDesc.fileName.equals(depDesc.fileName)) {
+				if (parentDesc.priority > queuedDesc.priority) {
+					queuedDesc.priority = parentDesc.priority;
+				}
+				if (parentDesc.tags != null && parentDesc.tags.size > 0) {
+					if (queuedDesc.tags == null) {
+						queuedDesc.tags = new ObjectSet<String>();
+					}
+					for (Object tagObj : parentDesc.tags) {
+						String tag = (String)tagObj;
+						if (!queuedDesc.tags.contains(tag)) {
+							queuedDesc.tags.add(tag);
+						}
+					}
+					registerTags(queuedDesc);
+				}
+				break;
+			}
+		}
+
+		// Update priority and tags for existing in-flight tasks
+		for (AssetLoadingTask task : tasks) {
+			if (task.assetDesc.fileName.equals(depDesc.fileName)) {
+				if (parentDesc.priority > task.assetDesc.priority) {
+					task.assetDesc.priority = parentDesc.priority;
+				}
+				if (parentDesc.tags != null && parentDesc.tags.size > 0) {
+					if (task.assetDesc.tags == null) {
+						task.assetDesc.tags = new ObjectSet<String>();
+					}
+					for (Object tagObj : parentDesc.tags) {
+						String tag = (String)tagObj;
+						if (!task.assetDesc.tags.contains(tag)) {
+							task.assetDesc.tags.add(tag);
+						}
+					}
+					registerTags(task.assetDesc);
+				}
+				break;
+			}
+		}
+	}
+
+	/** Finds the AssetDescriptor for a given file name, checking loadQueue and tasks first,
+	 * then tagToAssets as fallback. */
+	private AssetDescriptor findAssetDescriptor (String fileName) {
+		for (AssetDescriptor desc : loadQueue) {
+			if (desc.fileName.equals(fileName)) return desc;
+		}
+		for (AssetLoadingTask task : tasks) {
+			if (task.assetDesc.fileName.equals(fileName)) return task.assetDesc;
+		}
+		for (Array<AssetDescriptor> descs : tagToAssets.values()) {
+			for (AssetDescriptor desc : descs) {
+				if (desc.fileName.equals(fileName)) return desc;
+			}
+		}
+		return null;
+	}
+
 	/** Removes a task from the loadQueue and adds it to the task stack. If the asset is already loaded (which can happen if it was
-	 * a dependency of a previously loaded asset) its reference count will be increased. */
+	 * a dependency of a previously loaded asset) its reference count will be increased.
+	 * Tasks are selected by priority (highest priority first). */
 	private void nextTask () {
-		AssetDescriptor assetDesc = loadQueue.removeIndex(0);
+		int highestPriorityIndex = 0;
+		int highestPriority = Integer.MIN_VALUE;
+		for (int i = 0; i < loadQueue.size; i++) {
+			AssetDescriptor desc = loadQueue.get(i);
+			if (desc.priority > highestPriority) {
+				highestPriority = desc.priority;
+				highestPriorityIndex = i;
+			}
+		}
+		AssetDescriptor assetDesc = loadQueue.removeIndex(highestPriorityIndex);
 
 		// if the asset not meant to be reloaded and is already loaded, increase its reference count
 		if (isLoaded(assetDesc.fileName)) {
@@ -566,20 +722,34 @@ public class AssetManager implements Disposable {
 	}
 
 	/** Updates the current task on the top of the task stack.
+	 * Cancellation state machine:
+	 * - IN_PROGRESS: cancel flag is checked only at safe boundaries (after loadAsync/loadSync returns)
+	 * - COMPLETE/CANCELLED: all cleanup happens here after the task has exited its loader code
 	 * @return true if the asset is loaded or the task was cancelled. */
 	private boolean updateTask () {
 		AssetLoadingTask task = tasks.peek();
 
-		boolean complete = true;
+		boolean complete = false;
+		boolean taskFailed = false;
+		RuntimeException failureEx = null;
+
 		try {
-			complete = task.cancel || task.update();
+			// Only call update if not already cancelled.
+			// If cancelled, we wait for any in-flight async work to complete via polling.
+			if (!task.cancel) {
+				complete = task.update();
+			} else {
+				// Task was cancelled, check if async work has finished
+				complete = task.isAsyncWorkComplete();
+			}
 		} catch (RuntimeException ex) {
+			taskFailed = true;
+			failureEx = ex;
 			task.cancel = true;
-			taskFailed(task.assetDesc, ex);
 		}
 
 		// if the task has been cancelled or has finished loading
-		if (complete) {
+		if (complete || taskFailed) {
 			// increase the number of loaded assets and pop the task from the stack
 			if (tasks.size == 1) {
 				loaded++;
@@ -587,7 +757,39 @@ public class AssetManager implements Disposable {
 			}
 			tasks.pop();
 
-			if (task.cancel) return true;
+			if (taskFailed) {
+				taskFailed(task.assetDesc, failureEx);
+				return true;
+			}
+
+			if (task.cancel) {
+				// Safe cleanup point: loader code has exited, no half-loaded objects
+				log.info("Task cancelled, safe cleanup: " + task.assetDesc.fileName);
+
+				// 1. Call loader's unloadAsync for async cleanup (if needed)
+				task.unload();
+
+				// 2. Rollback all dependencies - this handles ref count decrement and proper cleanup
+				//    rollbackDependencyRefCount already checks for other references before unloading
+				task.rollbackDependencies();
+
+				// 3. Clean up assetDependencies entry for this asset (if not already cleaned)
+				assetDependencies.remove(task.assetDesc.fileName);
+
+				// 4. Unregister tags
+				unregisterTags(task.assetDesc);
+
+				// 5. Notify callback if present (asset not loaded)
+				if (task.assetDesc.params != null && task.assetDesc.params.loadedCallback != null) {
+					try {
+						task.assetDesc.params.loadedCallback.finishedLoading(this, task.assetDesc.fileName, task.assetDesc.type);
+					} catch (Exception e) {
+						log.error("Error in loadedCallback after cancellation: " + task.assetDesc.fileName, e);
+					}
+				}
+
+				return true;
+			}
 
 			addAsset(task.assetDesc.fileName, task.assetDesc.type, task.asset);
 
@@ -695,6 +897,591 @@ public class AssetManager implements Disposable {
 		this.listener = listener;
 	}
 
+	/** Rolls back the reference count of a dependency when the parent task is cancelled.
+	 * Only decrements once for this specific parent. If the ref count reaches zero
+	 * AND no other assets reference it, the dependency is unloaded.
+	 * Transitive dependencies are also properly rolled back. */
+	synchronized void rollbackDependencyRefCount (String parentFileName, String depFileName) {
+		if (!isLoaded(depFileName)) return;
+
+		Class depType = assetTypes.get(depFileName);
+		if (depType == null) return;
+
+		RefCountedContainer depRef = assets.get(depType).get(depFileName);
+		if (depRef == null) return;
+
+		// Only decrement once for this parent-child relationship
+		depRef.refCount--;
+		log.debug("Rollback ref count: " + depFileName + " -> " + depRef.refCount + " (parent: " + parentFileName + ")");
+
+		// Rollback transitive dependencies (one level at a time)
+		Array<String> transitiveDeps = assetDependencies.get(depFileName);
+		if (transitiveDeps != null) {
+			for (String transitiveDep : transitiveDeps) {
+				rollbackDependencyRefCount(depFileName, transitiveDep);
+			}
+		}
+
+		// Only unload if ref count is zero AND no other asset references this dependency
+		if (depRef.refCount <= 0) {
+			// Double-check that no other queued/in-flight/loaded asset references this
+			boolean hasOtherReferences = false;
+
+			// Check loaded assets (excluding the parent being cancelled)
+			for (Entry<String, Class> entry : assetTypes.entries()) {
+				String otherParent = entry.key;
+				if (otherParent.equals(parentFileName) || otherParent.equals(depFileName)) continue;
+				Array<String> otherDeps = assetDependencies.get(otherParent);
+				if (otherDeps != null && otherDeps.contains(depFileName, true)) {
+					hasOtherReferences = true;
+					break;
+				}
+			}
+
+			// Check queued assets
+			if (!hasOtherReferences) {
+				for (AssetDescriptor queuedDesc : loadQueue) {
+					if (queuedDesc.fileName.equals(parentFileName) || queuedDesc.fileName.equals(depFileName)) continue;
+					Array<String> queuedDeps = assetDependencies.get(queuedDesc.fileName);
+					if (queuedDeps != null && queuedDeps.contains(depFileName, true)) {
+						hasOtherReferences = true;
+						break;
+					}
+				}
+			}
+
+			// Check in-flight tasks
+			if (!hasOtherReferences) {
+				for (AssetLoadingTask task : tasks) {
+					if (task.assetDesc.fileName.equals(parentFileName) || task.assetDesc.fileName.equals(depFileName)) continue;
+					Array<String> taskDeps = assetDependencies.get(task.assetDesc.fileName);
+					if (taskDeps != null && taskDeps.contains(depFileName, true)) {
+						hasOtherReferences = true;
+						break;
+					}
+				}
+			}
+
+			if (!hasOtherReferences) {
+				log.debug("Unloading unreferenced dependency: " + depFileName);
+				forceUnload(depFileName);
+			} else {
+				log.debug("Keeping dependency (still referenced): " + depFileName);
+				// Restore ref count since someone else still needs it
+				depRef.refCount = Math.max(1, depRef.refCount);
+			}
+		}
+
+		// Remove this parent->dep edge from the dependency graph
+		Array<String> parentDeps = assetDependencies.get(parentFileName);
+		if (parentDeps != null) {
+			parentDeps.removeValue(depFileName, true);
+			if (parentDeps.size == 0) {
+				assetDependencies.remove(parentFileName);
+			}
+		}
+	}
+
+	/** Decrements ref counts for all transitive dependencies of the given asset.
+	 * @deprecated Use rollbackDependencyRefCount for proper cancellation handling */
+	@Deprecated
+	private void decrementRefCountedDependencies (String parent) {
+		Array<String> dependencies = assetDependencies.get(parent);
+		if (dependencies == null) return;
+
+		for (String dependency : dependencies) {
+			if (isLoaded(dependency)) {
+				Class depType = assetTypes.get(dependency);
+				if (depType != null) {
+					RefCountedContainer depRef = assets.get(depType).get(dependency);
+					if (depRef != null) {
+						depRef.refCount--;
+						decrementRefCountedDependencies(dependency);
+					}
+				}
+			}
+		}
+	}
+
+	/** Unloads an asset immediately without checking reference counts (for internal cleanup only). */
+	private void forceUnload (String fileName) {
+		Class type = assetTypes.get(fileName);
+		if (type == null) return;
+
+		RefCountedContainer assetRef = assets.get(type).get(fileName);
+		if (assetRef != null) {
+			if (assetRef.object instanceof Disposable) {
+				((Disposable)assetRef.object).dispose();
+			}
+			assets.get(type).remove(fileName);
+		}
+		assetTypes.remove(fileName);
+		assetDependencies.remove(fileName);
+	}
+
+	/** Checks if an asset is referenced by any loaded or queued asset other than those with the specified exclude tag.
+	 * @param fileName the asset to check
+	 * @param excludeTag optional tag to exclude from the check (null to check all)
+	 * @return true if the asset is referenced by other assets */
+	public synchronized boolean isAssetReferencedByOthers (String fileName, @Null String excludeTag) {
+		for (Entry<String, Class> entry : assetTypes.entries()) {
+			String parentName = entry.key;
+			if (parentName.equals(fileName)) continue;
+
+			Array<String> deps = assetDependencies.get(parentName);
+			if (deps != null && deps.contains(fileName, true)) {
+				if (excludeTag == null || !assetHasTag(parentName, excludeTag)) {
+					return true;
+				}
+			}
+		}
+
+		for (AssetDescriptor desc : loadQueue) {
+			if (desc.fileName.equals(fileName)) continue;
+			Array<String> deps = assetDependencies.get(desc.fileName);
+			if (deps != null && deps.contains(fileName, true)) {
+				if (excludeTag == null || !desc.hasTag(excludeTag)) {
+					return true;
+				}
+			}
+		}
+
+		for (AssetLoadingTask task : tasks) {
+			if (task.assetDesc.fileName.equals(fileName)) continue;
+			Array<String> deps = assetDependencies.get(task.assetDesc.fileName);
+			if (deps != null && deps.contains(fileName, true)) {
+				if (excludeTag == null || !task.assetDesc.hasTag(excludeTag)) {
+					return true;
+				}
+			}
+		}
+
+		return false;
+	}
+
+	/** Checks if a loaded asset has the specified tag. */
+	private boolean assetHasTag (String fileName, String tag) {
+		Array<AssetDescriptor> taggedAssets = tagToAssets.get(tag);
+		if (taggedAssets == null) return false;
+		for (AssetDescriptor desc : taggedAssets) {
+			if (desc.fileName.equals(fileName)) return true;
+		}
+		return false;
+	}
+
+	/** Returns all parent assets that depend on the specified asset. */
+	public synchronized Array<String> getDependentAssets (String fileName) {
+		Array<String> result = new Array<String>();
+		for (Entry<String, Class> entry : assetTypes.entries()) {
+			String parentName = entry.key;
+			Array<String> deps = assetDependencies.get(parentName);
+			if (deps != null && deps.contains(fileName, true)) {
+				result.add(parentName);
+			}
+		}
+		return result;
+	}
+
+	/** Removes an asset from the load queue, handling complete dependency rollback and state consistency.
+	 * Queued assets (not yet started) can be safely removed immediately.
+	 * @return true if the asset was found and removed from the queue */
+	private boolean removeFromLoadQueue (String fileName) {
+		// First try to remove from loadQueue (pending assets not yet started)
+		for (int i = 0; i < loadQueue.size; i++) {
+			AssetDescriptor desc = loadQueue.get(i);
+			if (desc.fileName.equals(fileName)) {
+				loadQueue.removeIndex(i);
+				unregisterTags(desc);
+				toLoad--;
+
+				// Rollback all dependencies that were already injected
+				Array<String> deps = assetDependencies.remove(fileName);
+				if (deps != null) {
+					// Make a copy to avoid concurrent modification during rollback
+					Array<String> depsCopy = new Array<String>(deps);
+					for (String dep : depsCopy) {
+						rollbackDependencyRefCount(fileName, dep);
+					}
+				}
+
+				// Also cancel any tasks for this asset that might have been added to the stack
+				// (edge case: asset moved from queue to stack between check and remove)
+				for (int j = tasks.size - 1; j >= 0; j--) {
+					AssetLoadingTask task = tasks.get(j);
+					if (task.assetDesc.fileName.equals(fileName)) {
+						task.cancel = true;
+						log.debug("Also marked task for cancellation: " + fileName);
+					}
+				}
+
+				log.info("Cancelled from queue: " + fileName);
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Cancels a task that is currently in the task stack (in-flight).
+	 * @return true if the task was found and cancelled */
+	private boolean cancelTaskInStack (String fileName) {
+		for (int i = 0; i < tasks.size; i++) {
+			AssetLoadingTask task = tasks.get(i);
+			if (task.assetDesc.fileName.equals(fileName)) {
+				task.cancel = true;
+				log.info("Marked for cancellation: " + fileName);
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Collects all asset file names recursively that are tagged with the specified tag,
+	 * but only those not referenced by untagged or differently-tagged assets. */
+	private Array<String> collectCancellableAssetsByTag (String tag) {
+		Array<String> result = new Array<String>();
+		Array<AssetDescriptor> taggedDescs = tagToAssets.get(tag);
+		if (taggedDescs == null) return result;
+
+		for (AssetDescriptor desc : taggedDescs) {
+			if (!isAssetReferencedByOthers(desc.fileName, tag)) {
+				result.add(desc.fileName);
+			}
+		}
+		return result;
+	}
+
+	/** Collects all asset file names recursively that have priority below the specified threshold,
+	 * but only those not referenced by higher-priority assets. */
+	private Array<String> collectCancellableAssetsByPriority (int minPriority) {
+		Array<String> result = new Array<String>();
+
+		for (int i = loadQueue.size - 1; i >= 0; i--) {
+			AssetDescriptor desc = loadQueue.get(i);
+			if (desc.priority < minPriority && !isAssetReferencedByHigherPriority(desc.fileName, minPriority)) {
+				result.add(desc.fileName);
+			}
+		}
+
+		for (AssetLoadingTask task : tasks) {
+			AssetDescriptor desc = task.assetDesc;
+			if (desc.priority < minPriority && !isAssetReferencedByHigherPriority(desc.fileName, minPriority)) {
+				result.add(desc.fileName);
+			}
+		}
+
+		return result;
+	}
+
+	/** Checks if an asset is referenced by any asset with priority >= minPriority. */
+	private boolean isAssetReferencedByHigherPriority (String fileName, int minPriority) {
+		for (Entry<String, Class> entry : assetTypes.entries()) {
+			String parentName = entry.key;
+			if (parentName.equals(fileName)) continue;
+			Array<String> deps = assetDependencies.get(parentName);
+			if (deps != null && deps.contains(fileName, true)) {
+				if (getAssetPriority(parentName) >= minPriority) return true;
+			}
+		}
+
+		for (AssetDescriptor desc : loadQueue) {
+			if (desc.fileName.equals(fileName)) continue;
+			Array<String> deps = assetDependencies.get(desc.fileName);
+			if (deps != null && deps.contains(fileName, true)) {
+				if (desc.priority >= minPriority) return true;
+			}
+		}
+
+		for (AssetLoadingTask task : tasks) {
+			if (task.assetDesc.fileName.equals(fileName)) continue;
+			Array<String> deps = assetDependencies.get(task.assetDesc.fileName);
+			if (deps != null && deps.contains(fileName, true)) {
+				if (task.assetDesc.priority >= minPriority) return true;
+			}
+		}
+
+		return false;
+	}
+
+	/** Gets the priority of an asset, checking queue and tasks. */
+	private int getAssetPriority (String fileName) {
+		for (AssetDescriptor desc : loadQueue) {
+			if (desc.fileName.equals(fileName)) return desc.priority;
+		}
+		for (AssetLoadingTask task : tasks) {
+			if (task.assetDesc.fileName.equals(fileName)) return task.assetDesc.priority;
+		}
+		return Integer.MAX_VALUE;
+	}
+
+	private void registerTags (AssetDescriptor desc) {
+		if (desc.tags == null || desc.tags.size == 0) return;
+		for (Object tagObj : desc.tags) {
+			String tag = (String)tagObj;
+			Array<AssetDescriptor> taggedAssets = tagToAssets.get(tag);
+			if (taggedAssets == null) {
+				taggedAssets = new Array<AssetDescriptor>();
+				tagToAssets.put(tag, taggedAssets);
+			}
+			taggedAssets.add(desc);
+		}
+	}
+
+	private void unregisterTags (AssetDescriptor desc) {
+		if (desc.tags == null || desc.tags.size == 0) return;
+		for (Object tagObj : desc.tags) {
+			String tag = (String)tagObj;
+			Array<AssetDescriptor> taggedAssets = tagToAssets.get(tag);
+			if (taggedAssets != null) {
+				taggedAssets.removeValue(desc, true);
+				if (taggedAssets.size == 0) {
+					tagToAssets.remove(tag);
+				}
+			}
+		}
+	}
+
+	/** Cancels loading of all queued assets with the specified tag.
+	 * Assets that are currently being loaded will also be cancelled if they are not
+	 * referenced by other untagged assets. Dependencies are properly rolled back.
+	 * @param tag the tag to cancel loading for
+	 * @return the number of assets that were cancelled */
+	public synchronized int cancelLoadingByTag (String tag) {
+		int cancelled = 0;
+		Array<String> toCancel = collectCancellableAssetsByTag(tag);
+		if (toCancel.size == 0) return 0;
+
+		for (String fileName : toCancel) {
+			if (cancelLoading(fileName)) {
+				cancelled++;
+			}
+		}
+		return cancelled;
+	}
+
+	/** Cancels loading of all queued assets with the specified tags.
+	 * Assets that are currently being loaded will also be cancelled if they are not
+	 * referenced by other assets outside these tags. Dependencies are properly rolled back.
+	 * @param tags the tags to cancel loading for
+	 * @return the number of assets that were cancelled */
+	public synchronized int cancelLoadingByTags (ObjectSet<String> tags) {
+		int cancelled = 0;
+		ObjectSet<String> allCancellable = new ObjectSet<String>();
+
+		for (Object tagObj : tags) {
+			String tag = (String)tagObj;
+			Array<String> toCancel = collectCancellableAssetsByTag(tag);
+			for (String fileName : toCancel) {
+				allCancellable.add(fileName);
+			}
+		}
+
+		for (String fileName : allCancellable) {
+			if (cancelLoading(fileName)) {
+				cancelled++;
+			}
+		}
+		return cancelled;
+	}
+
+	/** Cancels loading of all queued assets with priority below the specified priority.
+	 * Assets that are currently being loaded will also be cancelled if they are not
+	 * referenced by higher-priority assets. Dependencies are properly rolled back.
+	 * @param priority the minimum priority to keep (inclusive)
+	 * @return the number of assets that were cancelled */
+	public synchronized int cancelLoadingByPriorityBelow (int priority) {
+		int cancelled = 0;
+		Array<String> toCancel = collectCancellableAssetsByPriority(priority);
+		if (toCancel.size == 0) return 0;
+
+		for (String fileName : toCancel) {
+			if (cancelLoading(fileName)) {
+				cancelled++;
+			}
+		}
+		return cancelled;
+	}
+
+	/** Cancels loading of a specific asset by file name.
+	 * Handles both queued assets and assets currently being loaded (in task stack).
+	 * Dependencies are properly rolled back if they are no longer referenced.
+	 * @param fileName the file name of the asset to cancel
+	 * @return true if the asset was found and cancelled, false otherwise */
+	public synchronized boolean cancelLoading (String fileName) {
+		if (removeFromLoadQueue(fileName)) {
+			return true;
+		}
+
+		if (cancelTaskInStack(fileName)) {
+			return true;
+		}
+
+		log.debug("Asset not found for cancellation: " + fileName);
+		return false;
+	}
+
+	/** Returns all queued asset descriptors with the specified tag.
+	 * @param tag the tag to search for
+	 * @return array of asset descriptors with the tag */
+	public synchronized Array<AssetDescriptor> getQueuedAssetsByTag (String tag) {
+		Array<AssetDescriptor> result = new Array<AssetDescriptor>();
+		Array<AssetDescriptor> taggedAssets = tagToAssets.get(tag);
+		if (taggedAssets != null) {
+			for (AssetDescriptor desc : taggedAssets) {
+				boolean inQueue = false;
+				for (AssetDescriptor queued : loadQueue) {
+					if (queued.fileName.equals(desc.fileName)) {
+						inQueue = true;
+						break;
+					}
+				}
+				if (inQueue) {
+					result.add(desc);
+				}
+			}
+		}
+		return result;
+	}
+
+	/** Returns all loaded asset file names with the specified tag.
+	 * Note: This only returns assets that were loaded with tags specified during load.
+	 * @param tag the tag to search for
+	 * @return array of asset file names with the tag */
+	public synchronized Array<String> getLoadedAssetsByTag (String tag) {
+		Array<String> result = new Array<String>();
+		Array<AssetDescriptor> taggedAssets = tagToAssets.get(tag);
+		if (taggedAssets == null) return result;
+
+		for (AssetDescriptor desc : taggedAssets) {
+			if (isLoaded(desc.fileName)) {
+				result.add(desc.fileName);
+			}
+		}
+		return result;
+	}
+
+	/** Unloads all loaded assets with the specified tag.
+	 * Only assets with reference count <= 1 (not referenced by other untagged assets)
+	 * will be unloaded. This prevents accidentally unloading shared resources like
+	 * common textures, fonts, or audio clips.
+	 * @param tag the tag to unload assets for
+	 * @return the number of assets that were unloaded */
+	public synchronized int unloadByTag (String tag) {
+		int unloaded = 0;
+		Array<String> loadedWithTag = getLoadedAssetsByTag(tag);
+		if (loadedWithTag.size == 0) return 0;
+
+		ObjectIntMap<String> depCount = new ObjectIntMap<String>();
+		for (String fileName : loadedWithTag) {
+			Array<String> deps = assetDependencies.get(fileName);
+			if (deps != null) {
+				for (String dep : deps) {
+					depCount.getAndIncrement(dep, 0, 1);
+				}
+			}
+		}
+
+		Array<String> sortedAssets = loadedWithTag;
+		for (int i = sortedAssets.size - 1; i >= 0; i--) {
+			String fileName = sortedAssets.get(i);
+			if (!isLoaded(fileName)) continue;
+
+			if (isAssetReferencedByOthers(fileName, tag)) {
+				log.debug("Skipping unload (referenced by others): " + fileName);
+				continue;
+			}
+
+			int refCount = getReferenceCount(fileName);
+			if (refCount > 1) {
+				log.debug("Skipping unload (refCount > 1): " + fileName + ", refCount: " + refCount);
+				continue;
+			}
+
+			try {
+				unload(fileName);
+				unregisterTagsForLoadedAsset(fileName);
+				unloaded++;
+				log.debug("Unloaded by tag: " + fileName);
+			} catch (Exception e) {
+				log.error("Failed to unload: " + fileName, e);
+			}
+		}
+
+		return unloaded;
+	}
+
+	/** Unregisters tags for a loaded asset when it is unloaded. */
+	private void unregisterTagsForLoadedAsset (String fileName) {
+		for (String tag : tagToAssets.keys().toArray()) {
+			Array<AssetDescriptor> taggedAssets = tagToAssets.get(tag);
+			if (taggedAssets != null) {
+				for (int i = taggedAssets.size - 1; i >= 0; i--) {
+					if (taggedAssets.get(i).fileName.equals(fileName)) {
+						taggedAssets.removeIndex(i);
+					}
+				}
+				if (taggedAssets.size == 0) {
+					tagToAssets.remove(tag);
+				}
+			}
+		}
+	}
+
+	/** Returns all tags currently in use.
+	 * @return set of all tags */
+	public synchronized ObjectSet<String> getAllTags () {
+		ObjectSet<String> result = new ObjectSet<String>();
+		for (String tag : tagToAssets.keys()) {
+			result.add(tag);
+		}
+		return result;
+	}
+
+	/** Changes the priority of a queued or in-flight asset.
+	 * @param fileName the file name of the asset
+	 * @param priority the new priority
+	 * @return true if the asset was found and priority was updated, false otherwise */
+	public synchronized boolean setPriority (String fileName, int priority) {
+		for (int i = 0; i < loadQueue.size; i++) {
+			AssetDescriptor desc = loadQueue.get(i);
+			if (desc.fileName.equals(fileName)) {
+				desc.priority = priority;
+				return true;
+			}
+		}
+
+		for (AssetLoadingTask task : tasks) {
+			if (task.assetDesc.fileName.equals(fileName)) {
+				task.assetDesc.priority = priority;
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Adds a tag to a queued or in-flight asset.
+	 * @param fileName the file name of the asset
+	 * @param tag the tag to add
+	 * @return true if the asset was found and tag was added, false otherwise */
+	public synchronized boolean addTag (String fileName, String tag) {
+		for (int i = 0; i < loadQueue.size; i++) {
+			AssetDescriptor desc = loadQueue.get(i);
+			if (desc.fileName.equals(fileName)) {
+				desc.addTag(tag);
+				registerTags(desc);
+				return true;
+			}
+		}
+
+		for (AssetLoadingTask task : tasks) {
+			if (task.assetDesc.fileName.equals(fileName)) {
+				task.assetDesc.addTag(tag);
+				registerTags(task.assetDesc);
+				return true;
+			}
+		}
+		return false;
+	}
+
 	/** Disposes all assets in the manager and stops all asynchronous loading. */
 	@Override
 	public void dispose () {
@@ -735,6 +1522,7 @@ public class AssetManager implements Disposable {
 			this.assets.clear(51);
 			this.assetTypes.clear(51);
 			this.assetDependencies.clear(51);
+			this.tagToAssets.clear();
 			this.loaded = 0;
 			this.toLoad = 0;
 			this.peakTasks = 0;

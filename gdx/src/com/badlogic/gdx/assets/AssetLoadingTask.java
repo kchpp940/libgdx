@@ -59,19 +59,34 @@ class AssetLoadingTask implements AsyncTask<Void> {
 	/** Loads parts of the asset asynchronously if the loader is an {@link AsynchronousAssetLoader}. */
 	@Override
 	public Void call () throws Exception {
-		if (cancel) return null;
+		if (cancel) {
+			asyncDone = true;
+			return null;
+		}
 		AsynchronousAssetLoader asyncLoader = (AsynchronousAssetLoader)loader;
 		if (!dependenciesLoaded) {
 			dependencies = asyncLoader.getDependencies(assetDesc.fileName, resolve(loader, assetDesc), assetDesc.params);
+			if (cancel) {
+				asyncDone = true;
+				return null;
+			}
 			if (dependencies != null) {
 				removeDuplicates(dependencies);
 				manager.injectDependencies(assetDesc.fileName, dependencies);
 			} else {
 				// if we have no dependencies, we load the async part of the task immediately.
+				if (cancel) {
+					asyncDone = true;
+					return null;
+				}
 				asyncLoader.loadAsync(manager, assetDesc.fileName, resolve(loader, assetDesc), assetDesc.params);
 				asyncDone = true;
 			}
 		} else {
+			if (cancel) {
+				asyncDone = true;
+				return null;
+			}
 			asyncLoader.loadAsync(manager, assetDesc.fileName, resolve(loader, assetDesc), assetDesc.params);
 			asyncDone = true;
 		}
@@ -82,9 +97,12 @@ class AssetLoadingTask implements AsyncTask<Void> {
 	 * {@link AsynchronousAssetLoader#loadAsync(AssetManager, String, FileHandle, AssetLoaderParameters)} method is first called on
 	 * a worker thread. Once this method returns, the rest of the asset is loaded on the rendering thread via
 	 * {@link AsynchronousAssetLoader#loadSync(AssetManager, String, FileHandle, AssetLoaderParameters)}.
-	 * @return true in case the asset was fully loaded, false otherwise
+	 * @return true in case the asset was fully loaded or cancelled, false otherwise
 	 * @throws GdxRuntimeException */
 	public boolean update () {
+		if (cancel) {
+			return isAsyncWorkComplete();
+		}
 		if (loader instanceof SynchronousAssetLoader)
 			handleSyncLoader();
 		else
@@ -93,21 +111,24 @@ class AssetLoadingTask implements AsyncTask<Void> {
 	}
 
 	private void handleSyncLoader () {
+		if (cancel) return;
 		SynchronousAssetLoader syncLoader = (SynchronousAssetLoader)loader;
 		if (!dependenciesLoaded) {
 			dependenciesLoaded = true;
 			dependencies = syncLoader.getDependencies(assetDesc.fileName, resolve(loader, assetDesc), assetDesc.params);
+			if (cancel) return;
 			if (dependencies == null) {
 				asset = syncLoader.load(manager, assetDesc.fileName, resolve(loader, assetDesc), assetDesc.params);
 				return;
 			}
 			removeDuplicates(dependencies);
 			manager.injectDependencies(assetDesc.fileName, dependencies);
-		} else
+		} else if (!cancel)
 			asset = syncLoader.load(manager, assetDesc.fileName, resolve(loader, assetDesc), assetDesc.params);
 	}
 
 	private void handleAsyncLoader () {
+		if (cancel) return;
 		AsynchronousAssetLoader asyncLoader = (AsynchronousAssetLoader)loader;
 		if (!dependenciesLoaded) {
 			if (depsFuture == null)
@@ -119,12 +140,13 @@ class AssetLoadingTask implements AsyncTask<Void> {
 					throw new GdxRuntimeException("Couldn't load dependencies of asset: " + assetDesc.fileName, e);
 				}
 				dependenciesLoaded = true;
+				if (cancel) return;
 				if (asyncDone)
 					asset = asyncLoader.loadSync(manager, assetDesc.fileName, resolve(loader, assetDesc), assetDesc.params);
 			}
 		} else if (loadFuture == null && !asyncDone)
 			loadFuture = executor.submit(this);
-		else if (asyncDone)
+		else if (asyncDone && !cancel)
 			asset = asyncLoader.loadSync(manager, assetDesc.fileName, resolve(loader, assetDesc), assetDesc.params);
 		else if (loadFuture.isDone()) {
 			try {
@@ -132,7 +154,8 @@ class AssetLoadingTask implements AsyncTask<Void> {
 			} catch (Exception e) {
 				throw new GdxRuntimeException("Couldn't load asset: " + assetDesc.fileName, e);
 			}
-			asset = asyncLoader.loadSync(manager, assetDesc.fileName, resolve(loader, assetDesc), assetDesc.params);
+			if (!cancel)
+				asset = asyncLoader.loadSync(manager, assetDesc.fileName, resolve(loader, assetDesc), assetDesc.params);
 		}
 	}
 
@@ -140,6 +163,39 @@ class AssetLoadingTask implements AsyncTask<Void> {
 	public void unload () {
 		if (loader instanceof AsynchronousAssetLoader)
 			((AsynchronousAssetLoader)loader).unloadAsync(manager, assetDesc.fileName, resolve(loader, assetDesc), assetDesc.params);
+	}
+
+	/** Rolls back the reference counts of dependencies that were already injected.
+	 * This is called when the task is cancelled after some dependencies have been processed. */
+	public synchronized void rollbackDependencies () {
+		if (dependencies == null || dependencies.size == 0) return;
+		for (AssetDescriptor depDesc : dependencies) {
+			manager.rollbackDependencyRefCount(assetDesc.fileName, depDesc.fileName);
+		}
+	}
+
+	/** Returns true if this task or any of its in-flight dependencies matches the file name. */
+	public boolean containsAsset (String fileName) {
+		if (assetDesc.fileName.equals(fileName)) return true;
+		if (dependencies != null) {
+			for (AssetDescriptor dep : dependencies) {
+				if (dep.fileName.equals(fileName)) return true;
+			}
+		}
+		return false;
+	}
+
+	/** Returns true if all async work has completed (either successfully or cancelled).
+	 * This is the safe boundary for cleanup - no loader code will be running after this returns true. */
+	public boolean isAsyncWorkComplete () {
+		if (asyncDone) return true;
+
+		// Check if async futures have completed
+		if (depsFuture != null && !depsFuture.isDone()) return false;
+		if (loadFuture != null && !loadFuture.isDone()) return false;
+
+		// If no async work pending, mark as complete
+		return true;
 	}
 
 	private FileHandle resolve (AssetLoader loader, AssetDescriptor assetDesc) {
