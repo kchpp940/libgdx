@@ -24,49 +24,129 @@ dependencies {
 sourceSets.main.resources.srcDirs = ["assets"]
 
 ext {
-	tools = [
-		particles3D:   [mainClass: "com.badlogic.gdx.tools.flame.FlameMain",                jarName: "runnable-3d-particles.jar"],
-		hiero:        [mainClass: "com.badlogic.gdx.tools.hiero.Hiero",                    jarName: "runnable-hiero.jar"],
-		texturePacker:[mainClass: "com.badlogic.gdx.tools.texturepacker.TexturePacker",    jarName: "runnable-texturepacker.jar"],
-		tiledMapPacker:[mainClass: "com.badlogic.gdx.tiledmappacker.TiledMapPacker",        jarName: "runnable-tiledmappacker.jar"],
-	]
+	particles3DMainClass = "com.badlogic.gdx.tools.flame.FlameMain"
+	hieroMainClass = "com.badlogic.gdx.tools.hiero.Hiero"
+	texturePackerMainClass = "com.badlogic.gdx.tools.texturepacker.TexturePacker"
+	tiledMapPackerMainClass = "com.badlogic.gdx.tiledmappacker.TiledMapPacker"
 
 	toolsAssetsDir = ["assets"]
 }
 
-/** Register a runnable JAR distribution task for a libGDX tool.
- *
- * @param toolName  short identifier used in the task name, e.g. {@code "hiero"}
- * @param mainClass fully-qualified Java class for the JAR manifest
- * @param jarName   output JAR file name */
-def registerToolDist = { String toolName, String mainClass, String jarName ->
-	def taskName = "dist${toolName.capitalize()}"
-	tasks.register(taskName, Jar) {
-		dependsOn("build")
-		dependsOn configurations.runtimeClasspath
-		duplicatesStrategy(DuplicatesStrategy.EXCLUDE)
+def validateAssets = rootProject.tasks.named('validateGdxToolsAssets')
 
-		from files(sourceSets.main.java.classesDirectory)
-		from files(sourceSets.main.output.resourcesDir)
-		from {configurations.runtimeClasspath.collect {zipTree(it)}}
-		from files(toolsAssetsDir)
+tasks.register('dist3DParticles', Jar) {
+	dependsOn("build")
+	dependsOn validateAssets
 
-		archiveFileName = jarName
+	dependsOn configurations.runtimeClasspath
+	duplicatesStrategy(DuplicatesStrategy.EXCLUDE)
 
-		manifest {
-			attributes 'Main-Class': mainClass
-		}
+	from files(sourceSets.main.java.classesDirectory)
+	from files(sourceSets.main.output.resourcesDir)
+	from {configurations.runtimeClasspath.collect {zipTree(it)}}
+	from files(toolsAssetsDir)
+
+	archiveFileName = "runnable-3D-particles.jar"
+
+	manifest {
+		attributes 'Main-Class': particles3DMainClass
 	}
 }
 
-tools.each { toolName, config ->
-	registerToolDist(toolName, config.mainClass, config.jarName)
+tasks.register('distHiero', Jar) {
+	dependsOn("build")
+	dependsOn validateAssets
+
+	dependsOn configurations.runtimeClasspath
+	duplicatesStrategy(DuplicatesStrategy.EXCLUDE)
+
+	from files(sourceSets.main.java.classesDirectory)
+	from files(sourceSets.main.output.resourcesDir)
+	from {configurations.runtimeClasspath.collect {zipTree(it)}}
+	from files(toolsAssetsDir)
+
+	archiveFileName = "runnable-hiero.jar"
+
+	manifest {
+		attributes 'Main-Class': hieroMainClass
+	}
+}
+
+tasks.register('distTexturePacker', Jar) {
+	dependsOn("build")
+	dependsOn validateAssets
+
+	dependsOn configurations.runtimeClasspath
+	duplicatesStrategy(DuplicatesStrategy.EXCLUDE)
+
+	from files(sourceSets.main.java.classesDirectory)
+	from files(sourceSets.main.output.resourcesDir)
+	from {configurations.runtimeClasspath.collect {zipTree(it)}}
+	from files(toolsAssetsDir)
+
+	archiveFileName = "runnable-texturepacker.jar"
+
+	manifest {
+		attributes 'Main-Class': texturePackerMainClass
+	}
+}
+
+tasks.register('distTiledMapPacker', Jar) {
+	dependsOn("build")
+	dependsOn validateAssets
+
+	dependsOn configurations.runtimeClasspath
+	duplicatesStrategy(DuplicatesStrategy.EXCLUDE)
+
+	from files(sourceSets.main.java.classesDirectory)
+	from files(sourceSets.main.output.resourcesDir)
+	from {configurations.runtimeClasspath.collect {zipTree(it)}}
+	from files(toolsAssetsDir)
+
+	archiveFileName = "runnable-tiledmappacker.jar"
+
+	manifest {
+		attributes 'Main-Class': tiledMapPackerMainClass
+	}
 }
 
 tasks.register('buildRunnables') {
 	dependsOn("build")
-	dependsOn tools.keySet().collect { "dist${it.capitalize()}" }
+	dependsOn dist3DParticles, distHiero, distTexturePacker, distTiledMapPacker
 	doLast {
 		println "Building ye runnables"
 	}
+}
+
+// Launch tasks with resource validation pre-check
+tasks.register('launchHiero', JavaExec) {
+	dependsOn classes
+	dependsOn validateAssets
+	mainClass = hieroMainClass
+	classpath = sourceSets.main.runtimeClasspath
+	standardInput = System.in
+}
+
+tasks.register('launch3DParticles', JavaExec) {
+	dependsOn classes
+	dependsOn validateAssets
+	mainClass = particles3DMainClass
+	classpath = sourceSets.main.runtimeClasspath
+	standardInput = System.in
+}
+
+tasks.register('launchTexturePacker', JavaExec) {
+	dependsOn classes
+	dependsOn validateAssets
+	mainClass = texturePackerMainClass
+	classpath = sourceSets.main.runtimeClasspath
+	standardInput = System.in
+}
+
+tasks.register('launchTiledMapPacker', JavaExec) {
+	dependsOn classes
+	dependsOn validateAssets
+	mainClass = tiledMapPackerMainClass
+	classpath = sourceSets.main.runtimeClasspath
+	standardInput = System.in
 }

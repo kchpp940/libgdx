@@ -45,7 +45,6 @@ import com.badlogic.gdx.tests.utils.CommandLineOptions;
 import com.badlogic.gdx.tests.utils.GdxTest;
 import com.badlogic.gdx.tests.utils.GdxTestWrapper;
 import com.badlogic.gdx.tests.utils.GdxTests;
-import com.badlogic.gdx.tests.utils.TestLaunchConfig;
 import com.badlogic.gdx.utils.Os;
 import com.badlogic.gdx.utils.SharedLibraryLoader;
 
@@ -53,7 +52,7 @@ public class LwjglTestStarter extends JFrame {
 	static CommandLineOptions options;
 
 	public LwjglTestStarter () throws HeadlessException {
-		super(TestLaunchConfig.Lwjgl2.TITLE);
+		super("libGDX Tests");
 		setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
 		setContentPane(new TestList());
 		pack();
@@ -73,8 +72,8 @@ public class LwjglTestStarter extends JFrame {
 			return false;
 		}
 		LwjglApplicationConfiguration config = new LwjglApplicationConfiguration();
-		config.width = TestLaunchConfig.Lwjgl2.WINDOW_WIDTH;
-		config.height = TestLaunchConfig.Lwjgl2.WINDOW_HEIGHT;
+		config.width = 640;
+		config.height = 480;
 		config.title = testName;
 		config.forceExit = false;
 		if (useGL30) {

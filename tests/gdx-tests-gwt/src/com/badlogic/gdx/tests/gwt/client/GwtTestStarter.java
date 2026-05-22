@@ -20,18 +20,17 @@ import com.badlogic.gdx.ApplicationListener;
 import com.badlogic.gdx.backends.gwt.GwtApplication;
 import com.badlogic.gdx.backends.gwt.GwtApplicationConfiguration;
 import com.badlogic.gdx.graphics.glutils.ShaderProgram;
-import com.badlogic.gdx.tests.utils.TestLaunchConfig;
 import com.google.gwt.user.client.Window;
 
 public class GwtTestStarter extends GwtApplication {
 	@Override
 	public GwtApplicationConfiguration getConfig () {
 		GwtApplicationConfiguration config = new GwtApplicationConfiguration(true);
-		config.useGyroscope = TestLaunchConfig.Gwt.USE_GYROSCOPE;
-		config.padVertical = TestLaunchConfig.Gwt.PAD_VERTICAL;
+		config.useGyroscope = true;
+		config.padVertical = 150;
 
 		// Look for URL parameter '?useGL30=true' to enable WebGL2
-		config.useGL30 = Boolean.parseBoolean(Window.Location.getParameter(TestLaunchConfig.Gwt.URL_PARAM_USE_GL30));
+		config.useGL30 = Boolean.parseBoolean(Window.Location.getParameter("useGL30"));
 
 		if (config.useGL30) {
 			ShaderProgram.prependVertexCode = "#version 300 es\n#define varying out\n#define attribute in\n";
@@ -39,7 +38,6 @@ public class GwtTestStarter extends GwtApplication {
 		}
 
 		// config.openURLInNewWindow = true;
-		// GWT title is set via HTML page (webapp/index.html), not through Java config
 		return config;
 	}
 

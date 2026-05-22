@@ -30,7 +30,6 @@ import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.tests.MusicTest;
 import com.badlogic.gdx.tests.UITest;
-import com.badlogic.gdx.tests.utils.TestLaunchConfig;
 
 /** Demonstrates how to use LwjglAWTCanvas to have multiple GL widgets in a Swing application.
  * @author mzechner */
@@ -47,9 +46,9 @@ public class SwingLwjglTest extends JFrame {
 		canvas2 = new LwjglAWTCanvas(new UITest(), canvas1);
 		canvas3 = new LwjglAWTCanvas(new WindowCreator(), canvas1);
 
-		canvas1.getCanvas().setSize(200, TestLaunchConfig.Lwjgl2.WINDOW_HEIGHT);
-		canvas2.getCanvas().setSize(200, TestLaunchConfig.Lwjgl2.WINDOW_HEIGHT);
-		canvas3.getCanvas().setSize(200, TestLaunchConfig.Lwjgl2.WINDOW_HEIGHT);
+		canvas1.getCanvas().setSize(200, 480);
+		canvas2.getCanvas().setSize(200, 480);
+		canvas3.getCanvas().setSize(200, 480);
 
 		container.add(canvas1.getCanvas(), BorderLayout.LINE_START);
 		container.add(canvas2.getCanvas(), BorderLayout.CENTER);

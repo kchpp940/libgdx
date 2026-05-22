@@ -25,6 +25,7 @@ import com.badlogic.gdx.backends.lwjgl3.Lwjgl3ApplicationConfiguration;
 import com.badlogic.gdx.backends.lwjgl3.Lwjgl3Graphics;
 import com.badlogic.gdx.backends.lwjgl3.Lwjgl3WindowConfiguration;
 import com.badlogic.gdx.graphics.Color;
+import com.badlogic.gdx.graphics.glutils.ShaderProgram;
 import com.badlogic.gdx.scenes.scene2d.Actor;
 import com.badlogic.gdx.scenes.scene2d.Stage;
 import com.badlogic.gdx.scenes.scene2d.ui.ScrollPane;
@@ -35,17 +36,11 @@ import com.badlogic.gdx.scenes.scene2d.utils.ChangeListener;
 import com.badlogic.gdx.tests.utils.CommandLineOptions;
 import com.badlogic.gdx.tests.utils.GdxTestWrapper;
 import com.badlogic.gdx.tests.utils.GdxTests;
-import com.badlogic.gdx.tests.utils.TestAssets;
-import com.badlogic.gdx.tests.utils.TestLaunchConfig;
+import com.badlogic.gdx.utils.Os;
 import com.badlogic.gdx.utils.ScreenUtils;
+import com.badlogic.gdx.utils.SharedLibraryLoader;
 import com.badlogic.gdx.utils.viewport.ScreenViewport;
 
-/** Legacy launcher kept for backward compatibility.
- *
- * <p>Prefer {@link TestsLauncherMain} for new code; this class delegates all shared configuration
- * (window size, GL mode, asset path, preferences key) to {@link TestsLauncher},
- * {@link TestAssets} and {@link TestLaunchConfig} so that behaviour stays consistent across entry
- * points.</p> */
 public class Lwjgl3TestStarter {
 
 	static CommandLineOptions options;
@@ -58,7 +53,33 @@ public class Lwjgl3TestStarter {
 	public static void main (String[] argv) {
 		options = new CommandLineOptions(argv);
 
-		Lwjgl3ApplicationConfiguration config = TestsLauncher.defaultLwjgl3Config(options);
+		Lwjgl3ApplicationConfiguration config = new Lwjgl3ApplicationConfiguration();
+		config.setWindowedMode(640, 480);
+
+		if (options.gl30 || options.gl31 || options.gl32) {
+			ShaderProgram.prependVertexCode = "#version 140\n#define varying out\n#define attribute in\n";
+			ShaderProgram.prependFragmentCode = "#version 140\n#define varying in\n#define texture2D texture\n#define gl_FragColor fragColor\nout vec4 fragColor;\n";
+		}
+
+		if (options.gl32) {
+			config.setOpenGLEmulation(Lwjgl3ApplicationConfiguration.GLEmulation.GL32, 4, 6);
+		} else if (options.gl31) {
+			config.setOpenGLEmulation(Lwjgl3ApplicationConfiguration.GLEmulation.GL31, 4, 5);
+		} else if (options.gl30) {
+			if (SharedLibraryLoader.os == Os.MacOsX) {
+				config.setOpenGLEmulation(Lwjgl3ApplicationConfiguration.GLEmulation.GL30, 3, 2);
+			} else {
+				config.setOpenGLEmulation(Lwjgl3ApplicationConfiguration.GLEmulation.GL30, 4, 3);
+			}
+		} else if (options.angle) {
+			config.setOpenGLEmulation(Lwjgl3ApplicationConfiguration.GLEmulation.ANGLE_GLES20, 0, 0);
+			// Use CPU sync if ANGLE is enabled on macOS, otherwise the framerate gets halfed
+			// by each new open window.
+			if (SharedLibraryLoader.os == Os.MacOsX) {
+				config.useVsync(false);
+				config.setForegroundFPS(60);
+			}
+		}
 
 		if (options.startupTestName != null) {
 			ApplicationListener test = GdxTests.newTest(options.startupTestName);
@@ -80,11 +101,11 @@ public class Lwjgl3TestStarter {
 			System.out.println("OpenGL renderer: " + Gdx.graphics.getGLVersion().getRendererString());
 			System.out.println("OpenGL vendor: " + Gdx.graphics.getGLVersion().getVendorString());
 
-			final Preferences prefs = Gdx.app.getPreferences(TestLaunchConfig.Lwjgl3.PREFERENCES_NAME);
+			final Preferences prefs = Gdx.app.getPreferences("lwjgl3-tests");
 
 			stage = new Stage(new ScreenViewport());
 			Gdx.input.setInputProcessor(stage);
-			skin = new Skin(Gdx.files.internal(TestAssets.SKIN_PATH));
+			skin = new Skin(Gdx.files.internal("data/uiskin.json"));
 
 			Table container = new Table();
 			stage.addActor(container);
@@ -111,15 +132,13 @@ public class Lwjgl3TestStarter {
 						ApplicationListener test = GdxTests.newTest(testName);
 						Lwjgl3WindowConfiguration winConfig = new Lwjgl3WindowConfiguration();
 						winConfig.setTitle(testName);
-						winConfig.setWindowedMode(TestLaunchConfig.Lwjgl3.WINDOW_WIDTH,
-							TestLaunchConfig.Lwjgl3.WINDOW_HEIGHT);
+						winConfig.setWindowedMode(640, 480);
 						winConfig.setWindowPosition(((Lwjgl3Graphics)Gdx.graphics).getWindow().getPositionX() + 40,
 							((Lwjgl3Graphics)Gdx.graphics).getWindow().getPositionY() + 40);
 						winConfig.useVsync(false);
-						((Lwjgl3Application)Gdx.app).newWindow(new GdxTestWrapper(test, options.logGLErrors),
-							winConfig);
+						((Lwjgl3Application)Gdx.app).newWindow(new GdxTestWrapper(test, options.logGLErrors), winConfig);
 						System.out.println("Started test: " + testName);
-						prefs.putString(TestLaunchConfig.Lwjgl3.PREF_LAST_TEST, testName);
+						prefs.putString("LastTest", testName);
 						prefs.flush();
 						if (testButton != lastClickedTestButton) {
 							testButton.setColor(Color.CYAN);
@@ -135,7 +154,7 @@ public class Lwjgl3TestStarter {
 			container.add(scroll).grow();
 			container.row();
 
-			lastClickedTestButton = (TextButton)table.findActor(prefs.getString(TestLaunchConfig.Lwjgl3.PREF_LAST_TEST));
+			lastClickedTestButton = (TextButton)table.findActor(prefs.getString("LastTest"));
 			if (lastClickedTestButton != null) {
 				lastClickedTestButton.setColor(Color.CYAN);
 				scroll.layout();

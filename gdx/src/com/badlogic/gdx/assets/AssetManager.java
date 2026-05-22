@@ -84,6 +84,8 @@ public class AssetManager implements Disposable {
 
 	final FileHandleResolver resolver;
 
+	private @Null ResourceValidator resourceValidator;
+
 	Logger log = new Logger("AssetManager", Application.LOG_NONE);
 
 	/** Creates a new AssetManager with all default loaders. */
@@ -127,6 +129,17 @@ public class AssetManager implements Disposable {
 	 * @return the file handle resolver which this AssetManager uses */
 	public FileHandleResolver getFileHandleResolver () {
 		return resolver;
+	}
+
+	/** Sets the {@link ResourceValidator} that will be invoked before any asset is added to the loading queue.
+	 * @param validator the validator instance, or {@code null} to disable pre-flight validation. */
+	public void setResourceValidator (@Null ResourceValidator validator) {
+		this.resourceValidator = validator;
+	}
+
+	/** @return the currently configured {@link ResourceValidator}, or {@code null} if none is set. */
+	public @Null ResourceValidator getResourceValidator () {
+		return resourceValidator;
 	}
 
 	/** @param fileName the asset file name
@@ -365,6 +378,18 @@ public class AssetManager implements Disposable {
 	public synchronized <T> void load (String fileName, Class<T> type, AssetLoaderParameters<T> parameter) {
 		AssetLoader loader = getLoader(type, fileName);
 		if (loader == null) throw new GdxRuntimeException("No loader for type: " + ClassReflection.getSimpleName(type));
+
+		// pre-flight validation, enabled only when a ResourceValidator is configured.
+		// Throws ResourceValidationException (distinct from runtime GdxRuntimeException) so callers
+		// can differentiate pre-validation failures from load-time failures.
+		if (resourceValidator != null) {
+			Array<ResourceIssue> issues = resourceValidator.validate(fileName, false);
+			for (int i = 0; i < issues.size; i++) {
+				if (issues.get(i).severity == ResourceIssue.Severity.ERROR) {
+					throw new ResourceValidationException(issues);
+				}
+			}
+		}
 
 		// reset stats
 		if (loadQueue.size == 0) {

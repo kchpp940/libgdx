@@ -194,6 +194,109 @@ tasks.register('fetchAngleNativesZIP', Download) {
 	useETag "all"
 }
 
+// Shared helper to read the allowlist file.
+def readAllowlist = {
+	def allowlistFile = file("config/resource-validation-allowlist.txt")
+	def list = []
+	if (allowlistFile.exists()) {
+		allowlistFile.eachLine { line ->
+			def trimmed = line.trim()
+			if (trimmed && !trimmed.startsWith('#')) {
+				list.add(trimmed)
+			}
+		}
+	}
+	return list
+}
+
+// Shared helper to build the arg list for a ResourceValidator invocation.
+def buildValidatorArgs = { List<String> roots, List<String> defaultAllowlist ->
+	def argsList = new ArrayList<String>()
+
+	def allowlist = providers.gradleProperty('allowlist')
+		.map { it.tokenize(',').collect { it.trim() } }
+		.orElse(defaultAllowlist).get()
+	allowlist.each {
+		argsList.add('--allowlist')
+		argsList.add(it)
+	}
+
+	def include = providers.gradleProperty('include').orNull
+	if (include != null) {
+		include.tokenize(',').each {
+			argsList.add('--include')
+			argsList.add(it.trim())
+		}
+	}
+
+	def exclude = providers.gradleProperty('exclude').orNull
+	if (exclude != null) {
+		exclude.tokenize(',').each {
+			argsList.add('--exclude')
+			argsList.add(it.trim())
+		}
+	}
+
+	roots.each { argsList.add(it) }
+	return argsList
+}
+
+def validateClasspath = files(
+	project(':gdx').sourceSets.main.runtimeClasspath,
+	project(':gdx').sourceSets.main.output
+)
+
+def validateMain = 'com.badlogic.gdx.assets.ResourceValidator'
+
+// ---------------------------------------------------------------------------
+// Granular validation tasks bound to specific resource scopes
+// ---------------------------------------------------------------------------
+
+tasks.register('validateGdxTestsAssets', JavaExec) {
+	group = 'verification'
+	description = 'Validates resources in tests/gdx-tests-android/assets (the Lwjgl/Lwjgl3 test starter).'
+	dependsOn ':gdx:compileJava'
+	classpath = validateClasspath
+	mainClass = validateMain
+	def roots = ['tests/gdx-tests-android/assets']
+	def defaultAllowlist = readAllowlist().findAll { it.startsWith('tests/gdx-tests-android/') }
+	args = buildValidatorArgs(roots, defaultAllowlist)
+}
+
+tasks.register('validateGdxToolsAssets', JavaExec) {
+	group = 'verification'
+	description = 'Validates resources in extensions/gdx-tools/assets (Hiero, TexturePacker, TiledMapPacker, 3D Particles).'
+	dependsOn ':gdx:compileJava'
+	classpath = validateClasspath
+	mainClass = validateMain
+	def roots = ['extensions/gdx-tools/assets']
+	def defaultAllowlist = readAllowlist().findAll { it.startsWith('extensions/gdx-tools/') }
+	args = buildValidatorArgs(roots, defaultAllowlist)
+}
+
+tasks.register('validateCoreResources', JavaExec) {
+	group = 'verification'
+	description = 'Validates resources bundled in gdx/res (core runtime assets).'
+	dependsOn ':gdx:compileJava'
+	classpath = validateClasspath
+	mainClass = validateMain
+	def roots = ['gdx/res']
+	def defaultAllowlist = readAllowlist().findAll { it.startsWith('gdx/') }
+	args = buildValidatorArgs(roots, defaultAllowlist)
+}
+
+// Backwards-compatible aggregate task.
+tasks.register('validateAssets') {
+	group = 'verification'
+	description = 'Aggregates validateGdxTestsAssets + validateGdxToolsAssets + validateCoreResources.'
+	dependsOn validateGdxTestsAssets, validateGdxToolsAssets, validateCoreResources
+}
+
+// Hook the aggregate validator into the check lifecycle.
+tasks.named('check') {
+	dependsOn validateAssets
+}
+
 tasks.register('fetchExternalNatives', Copy) {
 	dependsOn fetchAngleNativesZIP
 	from zipTree("build/gdx-angle-natives.zip")

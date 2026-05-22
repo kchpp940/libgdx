@@ -16,7 +16,6 @@
 
 ext {
 	mainTestClass = "com.badlogic.gdx.tests.lwjgl3.Lwjgl3TestStarter"
-	testTaskName = "lwjgl3"
 }
 sourceSets.main.resources.srcDirs = ["../gdx-tests-android/assets"]
 
@@ -35,4 +34,29 @@ dependencies {
 	implementation testnatives.desktop
 }
 
-apply from: rootProject.file("gradle/tests.gradle")
+tasks.register('launchTestsLwjgl3', JavaExec) {
+	dependsOn classes
+	dependsOn rootProject.tasks.named('validateGdxTestsAssets')
+	mainClass = mainTestClass
+	classpath = sourceSets.main.runtimeClasspath
+	standardInput = System.in
+	workingDir = new File("../gdx-tests-android/assets")
+	ignoreExitValue = true
+}
+configure (launchTestsLwjgl3) {
+	group "LibGDX"
+	description = "Run the Lwjgl3 tests"
+}
+tasks.register('dist', Jar) {
+	dependsOn classes
+	dependsOn rootProject.tasks.named('validateGdxTestsAssets')
+	manifest {
+		attributes 'Main-Class': project.mainTestClass
+	}
+	dependsOn configurations.runtimeClasspath
+	from {
+		configurations.runtimeClasspath.collect { it.isDirectory() ? it : zipTree(it) }
+	}
+	duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+	with jar
+}

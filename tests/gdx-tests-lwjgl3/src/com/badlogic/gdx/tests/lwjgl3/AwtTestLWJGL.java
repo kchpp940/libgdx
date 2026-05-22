@@ -10,7 +10,6 @@ import javax.imageio.ImageIO;
 import javax.swing.*;
 
 import com.badlogic.gdx.backends.lwjgl3.Lwjgl3ApplicationConfiguration;
-import com.badlogic.gdx.tests.utils.TestLaunchConfig;
 import org.lwjgl.glfw.GLFWMouseButtonCallback;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
@@ -27,7 +26,7 @@ public class AwtTestLWJGL {
 					@Override
 					public void run () {
 						JFrame frame = new JFrame("test");
-						frame.setSize(TestLaunchConfig.Lwjgl3.WINDOW_WIDTH, TestLaunchConfig.Lwjgl3.WINDOW_HEIGHT);
+						frame.setSize(640, 480);
 						frame.setLocationRelativeTo(null);
 
 						JButton button = new JButton("Try ImageIO");
@@ -73,7 +72,7 @@ public class AwtTestLWJGL {
 		glfwSetMouseButtonCallback(window, callback);
 
 		while (!glfwWindowShouldClose(window)) {
-			GL11.glViewport(0, 0, TestLaunchConfig.Lwjgl3.WINDOW_WIDTH, TestLaunchConfig.Lwjgl3.WINDOW_HEIGHT);
+			GL11.glViewport(0, 0, 640, 480);
 			GL11.glClearColor(1, 0, 1, 1);
 			GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
 			GL11.glRotatef(0.1f, 0, 0, 1);

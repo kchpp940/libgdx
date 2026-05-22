@@ -21,8 +21,6 @@ import com.badlogic.gdx.tests.NoncontinuousRenderingTest;
 import com.badlogic.gdx.tests.UITest;
 import com.badlogic.gdx.tests.g3d.Basic3DSceneTest;
 import com.badlogic.gdx.tests.g3d.ShaderCollectionTest;
-import com.badlogic.gdx.tests.utils.TestAssets;
-import com.badlogic.gdx.tests.utils.TestLaunchConfig;
 import com.badlogic.gdx.utils.GdxRuntimeException;
 import com.badlogic.gdx.utils.ScreenUtils;
 
@@ -40,7 +38,7 @@ public class MultiWindowTest {
 		public void create () {
 			System.out.println(Gdx.graphics.getGLVersion().getRendererString());
 			sharedSpriteBatch = new SpriteBatch();
-			sharedTexture = new Texture(TestAssets.ASSETS_ROOT + "/badlogic.jpg");
+			sharedTexture = new Texture("data/badlogic.jpg");
 		}
 
 		@Override
@@ -55,8 +53,7 @@ public class MultiWindowTest {
 				Lwjgl3Application app = (Lwjgl3Application)Gdx.app;
 				Lwjgl3WindowConfiguration config = new Lwjgl3WindowConfiguration();
 				DisplayMode mode = Gdx.graphics.getDisplayMode();
-				config.setWindowPosition(MathUtils.random(0, mode.width - TestLaunchConfig.Lwjgl3.WINDOW_WIDTH),
-					MathUtils.random(0, mode.height - TestLaunchConfig.Lwjgl3.WINDOW_HEIGHT));
+				config.setWindowPosition(MathUtils.random(0, mode.width - 640), MathUtils.random(0, mode.height - 480));
 				config.setTitle("Child window");
 				config.useVsync(false);
 				config.setWindowListener(new Lwjgl3WindowAdapter() {
@@ -99,7 +96,6 @@ public class MultiWindowTest {
 		Lwjgl3ApplicationConfiguration config = new Lwjgl3ApplicationConfiguration();
 		config.setTitle("Multi-window test");
 		config.useVsync(true);
-		config.setWindowedMode(TestLaunchConfig.Lwjgl3.WINDOW_WIDTH, TestLaunchConfig.Lwjgl3.WINDOW_HEIGHT);
 		config.setOpenGLEmulation(Lwjgl3ApplicationConfiguration.GLEmulation.ANGLE_GLES20, 0, 0);
 		new Lwjgl3Application(new MainWindow(), config);
 	}

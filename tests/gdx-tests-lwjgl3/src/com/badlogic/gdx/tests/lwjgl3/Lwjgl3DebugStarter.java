@@ -35,8 +35,6 @@ import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.graphics.glutils.HdpiUtils;
 import com.badlogic.gdx.math.MathUtils;
 import com.badlogic.gdx.tests.utils.GdxTest;
-import com.badlogic.gdx.tests.utils.TestAssets;
-import com.badlogic.gdx.tests.utils.TestLaunchConfig;
 import com.badlogic.gdx.utils.GdxRuntimeException;
 import com.badlogic.gdx.utils.ScreenUtils;
 
@@ -68,7 +66,7 @@ public class Lwjgl3DebugStarter {
 					}
 				});
 				BufferedImage image = new BufferedImage(10, 10, BufferedImage.TYPE_4BYTE_ABGR);
-				texture = new Texture(TestAssets.ASSETS_ROOT + "/badlogic.jpg");
+				texture = new Texture("data/badlogic.jpg");
 				batch = new SpriteBatch();
 				font = new BitmapFont();
 				Gdx.input.setInputProcessor(new InputAdapter() {
@@ -174,7 +172,7 @@ public class Lwjgl3DebugStarter {
 			}
 		};
 		Lwjgl3ApplicationConfiguration config = new Lwjgl3ApplicationConfiguration();
-		config.setWindowedMode(TestLaunchConfig.Lwjgl3.WINDOW_WIDTH, TestLaunchConfig.Lwjgl3.WINDOW_HEIGHT);
+		config.setWindowedMode(640, 480);
 		config.setWindowListener(new Lwjgl3WindowListener() {
 			@Override
 			public void created (Lwjgl3Window window) {

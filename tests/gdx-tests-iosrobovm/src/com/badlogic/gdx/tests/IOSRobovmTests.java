@@ -21,15 +21,13 @@ import org.robovm.apple.uikit.UIApplication;
 
 import com.badlogic.gdx.backends.iosrobovm.IOSApplication;
 import com.badlogic.gdx.backends.iosrobovm.IOSApplicationConfiguration;
-import com.badlogic.gdx.tests.utils.TestLaunchConfig;
 
 public class IOSRobovmTests extends IOSApplication.Delegate {
 
 	@Override
 	protected IOSApplication createApplication () {
 		IOSApplicationConfiguration config = new IOSApplicationConfiguration();
-		config.useHaptics = TestLaunchConfig.IosRoboVM.USE_HAPTICS;
-		// iOS title is set via Info.plist.xml, not through Java config
+		config.useHaptics = true;
 		return new IOSApplication(new IosTestWrapper(), config);
 	}
 
