@@ -118,35 +118,21 @@ public class BitmapFontCache {
 		if (currentTint == newTint) return;
 		currentTint = newTint;
 
-		float[][] pageVertices = this.pageVertices;
-		Color tempColor = BitmapFontCache.tempColor;
 		int[] tempGlyphCount = this.tempGlyphCount;
 		Arrays.fill(tempGlyphCount, 0);
 
 		for (int i = 0, n = layouts.size; i < n; i++) {
 			GlyphLayout layout = layouts.get(i);
-			IntArray colors = layout.colors;
-			int colorsIndex = 0, nextColorGlyphIndex = 0, glyphIndex = 0;
-			float lastColorFloatBits = 0;
-			for (int ii = 0, nn = layout.runs.size; ii < nn; ii++) {
-				GlyphRun run = layout.runs.get(ii);
-				Object[] glyphs = run.glyphs.items;
-				for (int iii = 0, nnn = run.glyphs.size; iii < nnn; iii++) {
-					if (glyphIndex++ == nextColorGlyphIndex) {
-						Color.abgr8888ToColor(tempColor, colors.get(++colorsIndex));
-						lastColorFloatBits = tempColor.mul(tint).toFloatBits();
-						nextColorGlyphIndex = ++colorsIndex < colors.size ? colors.get(colorsIndex) : -1;
-					}
-					int page = ((Glyph)glyphs[iii]).page;
-					int offset = tempGlyphCount[page] * 20 + 2;
-					tempGlyphCount[page]++;
-					float[] vertices = pageVertices[page];
-					vertices[offset] = lastColorFloatBits;
-					vertices[offset + 5] = lastColorFloatBits;
-					vertices[offset + 10] = lastColorFloatBits;
-					vertices[offset + 15] = lastColorFloatBits;
-				}
-			}
+			TextVertexBuilder builder = new TextVertexBuilder(layout);
+			builder.traverse(tint, (glyph, gx, gy, colorFloatBits, page, glyphIndex) -> {
+				int offset = tempGlyphCount[page] * 20 + 2;
+				tempGlyphCount[page]++;
+				float[] vertices = pageVertices[page];
+				vertices[offset] = colorFloatBits;
+				vertices[offset + 5] = colorFloatBits;
+				vertices[offset + 10] = colorFloatBits;
+				vertices[offset + 15] = colorFloatBits;
+			});
 		}
 	}
 
@@ -320,20 +306,11 @@ public class BitmapFontCache {
 		if (pageVertices.length == 1) {
 			// Simple if we just have one page.
 			requirePageGlyphs(0, layout.glyphCount);
-		} else {
-			int[] tempGlyphCount = this.tempGlyphCount;
-			Arrays.fill(tempGlyphCount, 0);
-			// Determine # of glyphs in each page.
-			for (int i = 0, n = layout.runs.size; i < n; i++) {
-				Array<Glyph> glyphs = layout.runs.get(i).glyphs;
-				Object[] glyphItems = glyphs.items;
-				for (int ii = 0, nn = glyphs.size; ii < nn; ii++)
-					tempGlyphCount[((Glyph)glyphItems[ii]).page]++;
-			}
-			// Require that many for each page.
-			for (int i = 0, n = tempGlyphCount.length; i < n; i++)
-				requirePageGlyphs(i, tempGlyphCount[i]);
+			return;
 		}
+		int[] counts = new TextVertexBuilder(layout).countPerPage(pageVertices.length);
+		for (int i = 0, n = counts.length; i < n; i++)
+			requirePageGlyphs(i, counts[i]);
 	}
 
 	private void requirePageGlyphs (int page, int glyphCount) {
@@ -385,23 +362,12 @@ public class BitmapFontCache {
 		layouts.add(layout);
 		requireGlyphs(layout);
 
-		IntArray colors = layout.colors;
-		int colorsIndex = 0, nextColorGlyphIndex = 0, glyphIndex = 0;
-		float lastColorFloatBits = 0;
-		for (int i = 0; i < runCount; i++) {
-			GlyphRun run = layout.runs.get(i);
-			Object[] glyphs = run.glyphs.items;
-			float[] xAdvances = run.xAdvances.items;
-			float gx = x + run.x, gy = y + run.y;
-			for (int ii = 0, nn = run.glyphs.size; ii < nn; ii++) {
-				if (glyphIndex++ == nextColorGlyphIndex) {
-					lastColorFloatBits = NumberUtils.intToFloatColor(colors.get(++colorsIndex));
-					nextColorGlyphIndex = ++colorsIndex < colors.size ? colors.get(colorsIndex) : -1;
-				}
-				gx += xAdvances[ii];
-				addGlyph((Glyph)glyphs[ii], gx, gy, lastColorFloatBits);
-			}
-		}
+		// Record per-page glyph indices so subsequent setColors(start, end) can locate each glyph's vertices.
+		if (pageGlyphIndices != null) new TextVertexBuilder(layout).writeGlyphIndices(pageGlyphIndices);
+
+		new TextVertexBuilder(layout).traverse(null, (glyph, gx, gy, colorFloatBits, page, glyphIndex) -> {
+			addGlyph(glyph, x + gx, y + gy, colorFloatBits);
+		});
 
 		currentTint = Color.WHITE_FLOAT_BITS; // Cached glyphs have changed, reset the current tint.
 	}
