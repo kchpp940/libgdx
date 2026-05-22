@@ -19,6 +19,7 @@ package com.badlogic.gdx.assets;
 import com.badlogic.gdx.Application;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.assets.loaders.AssetLoader;
+import com.badlogic.gdx.assets.loaders.AsynchronousAssetLoader;
 import com.badlogic.gdx.assets.loaders.BitmapFontLoader;
 import com.badlogic.gdx.assets.loaders.CubemapLoader;
 import com.badlogic.gdx.assets.loaders.FileHandleResolver;
@@ -29,11 +30,13 @@ import com.badlogic.gdx.assets.loaders.PixmapLoader;
 import com.badlogic.gdx.assets.loaders.ShaderProgramLoader;
 import com.badlogic.gdx.assets.loaders.SkinLoader;
 import com.badlogic.gdx.assets.loaders.SoundLoader;
+import com.badlogic.gdx.assets.loaders.SynchronousAssetLoader;
 import com.badlogic.gdx.assets.loaders.TextureAtlasLoader;
 import com.badlogic.gdx.assets.loaders.TextureLoader;
 import com.badlogic.gdx.assets.loaders.resolvers.InternalFileHandleResolver;
 import com.badlogic.gdx.audio.Music;
 import com.badlogic.gdx.audio.Sound;
+import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.Cubemap;
 import com.badlogic.gdx.graphics.Pixmap;
 import com.badlogic.gdx.graphics.Texture;
@@ -55,7 +58,6 @@ import com.badlogic.gdx.utils.JsonReader;
 import com.badlogic.gdx.utils.Logger;
 import com.badlogic.gdx.utils.Null;
 import com.badlogic.gdx.utils.ObjectIntMap;
-import com.badlogic.gdx.utils.ObjectMap;
 import com.badlogic.gdx.utils.ObjectMap.Entry;
 import com.badlogic.gdx.utils.ObjectSet;
 import com.badlogic.gdx.utils.TimeUtils;
@@ -66,41 +68,38 @@ import com.badlogic.gdx.utils.reflect.ClassReflection;
 
 /** Loads and stores assets like textures, bitmapfonts, tile maps, sounds, music and so on.
  * @author mzechner */
-public class AssetManager implements Disposable {
-	final ObjectMap<Class, ObjectMap<String, RefCountedContainer>> assets = new ObjectMap();
-	final ObjectMap<String, Class> assetTypes = new ObjectMap();
-	final ObjectMap<String, Array<String>> assetDependencies = new ObjectMap();
-	final ObjectSet<String> injected = new ObjectSet();
-
-	final ObjectMap<Class, ObjectMap<String, AssetLoader>> loaders = new ObjectMap();
-	final Array<AssetDescriptor> loadQueue = new Array();
-	final AsyncExecutor executor;
-
-	final Array<AssetLoadingTask> tasks = new Array();
-	AssetErrorListener listener;
-	int loaded;
-	int toLoad;
-	int peakTasks;
+public class AssetManager implements Disposable, TaskCompletionListener, DependencyInjectionListener, UnloadCallback,
+	AssetLoaderInvoker, AssetTaskFactory, AssetCallbackInvoker {
+	private final AssetStorage storage;
+	private final AssetReferenceCounter referenceCounter;
+	private final AssetDependencyResolver dependencyResolver;
+	private final AssetTaskScheduler taskScheduler;
+	private final AssetRollbackManager rollbackManager;
 
 	final FileHandleResolver resolver;
+	final AsyncExecutor executor;
 
 	Logger log = new Logger("AssetManager", Application.LOG_NONE);
 
-	/** Creates a new AssetManager with all default loaders. */
 	public AssetManager () {
 		this(new InternalFileHandleResolver());
 	}
 
-	/** Creates a new AssetManager with all default loaders. */
 	public AssetManager (FileHandleResolver resolver) {
 		this(resolver, true);
 	}
 
-	/** Creates a new AssetManager with optionally all default loaders. If you don't add the default loaders then you do have to
-	 * manually add the loaders you need, including any loaders they might depend on.
-	 * @param defaultLoaders whether to add the default loaders */
 	public AssetManager (FileHandleResolver resolver, boolean defaultLoaders) {
 		this.resolver = resolver;
+
+		this.storage = new AssetStorage();
+		this.referenceCounter = new AssetReferenceCounter(storage);
+		this.dependencyResolver = new AssetDependencyResolver(storage, referenceCounter, this, log);
+		this.executor = new AsyncExecutor(1, "AssetManager");
+		this.taskScheduler = new AssetTaskScheduler(this, this, executor, storage, referenceCounter, dependencyResolver, this,
+			log);
+		this.rollbackManager = new AssetRollbackManager(storage, taskScheduler, this, log);
+
 		if (defaultLoaders) {
 			setLoader(BitmapFont.class, new BitmapFontLoader(resolver));
 			setLoader(Music.class, new MusicLoader(resolver));
@@ -120,319 +119,173 @@ public class AssetManager implements Disposable {
 			setLoader(ShaderProgram.class, new ShaderProgramLoader(resolver));
 			setLoader(Cubemap.class, new CubemapLoader(resolver));
 		}
-		executor = new AsyncExecutor(1, "AssetManager");
 	}
 
-	/** Returns the {@link FileHandleResolver} for which this AssetManager was loaded with.
-	 * @return the file handle resolver which this AssetManager uses */
 	public FileHandleResolver getFileHandleResolver () {
 		return resolver;
 	}
 
-	/** @param fileName the asset file name
-	 * @return the asset
-	 * @throws GdxRuntimeException if the asset is not loaded */
 	public synchronized <T> T get (String fileName) {
 		return get(fileName, true);
 	}
 
-	/** @param fileName the asset file name
-	 * @param type the asset type
-	 * @return the asset
-	 * @throws GdxRuntimeException if the asset is not loaded */
 	public synchronized <T> T get (String fileName, Class<T> type) {
 		return get(fileName, type, true);
 	}
 
-	/** @param fileName the asset file name
-	 * @param required true to throw GdxRuntimeException if the asset is not loaded, else null is returned
-	 * @return the asset or null if it is not loaded and required is false */
 	public synchronized @Null <T> T get (String fileName, boolean required) {
-		Class<T> type = assetTypes.get(fileName);
-		if (type != null) {
-			ObjectMap<String, RefCountedContainer> assetsByType = assets.get(type);
-			if (assetsByType != null) {
-				RefCountedContainer assetContainer = assetsByType.get(fileName);
-				if (assetContainer != null) return (T)assetContainer.object;
-			}
-		}
+		T asset = storage.getAsset(fileName);
+		if (asset != null) return asset;
 		if (required) throw new GdxRuntimeException("Asset not loaded: " + fileName);
 		return null;
 	}
 
-	/** @param fileName the asset file name
-	 * @param type the asset type
-	 * @param required true to throw GdxRuntimeException if the asset is not loaded, else null is returned
-	 * @return the asset or null if it is not loaded and required is false */
 	public synchronized @Null <T> T get (String fileName, Class<T> type, boolean required) {
-		ObjectMap<String, RefCountedContainer> assetsByType = assets.get(type);
-		if (assetsByType != null) {
-			RefCountedContainer assetContainer = assetsByType.get(fileName);
-			if (assetContainer != null) return (T)assetContainer.object;
-		}
+		T asset = storage.getAsset(fileName, type);
+		if (asset != null) return asset;
 		if (required) throw new GdxRuntimeException("Asset not loaded: " + fileName);
 		return null;
 	}
 
-	/** @param assetDescriptor the asset descriptor
-	 * @return the asset
-	 * @throws GdxRuntimeException if the asset is not loaded */
 	public synchronized <T> T get (AssetDescriptor<T> assetDescriptor) {
 		return get(assetDescriptor.fileName, assetDescriptor.type, true);
 	}
 
-	/** @param type the asset type
-	 * @return all the assets matching the specified type */
 	public synchronized <T> Array<T> getAll (Class<T> type, Array<T> out) {
-		ObjectMap<String, RefCountedContainer> assetsByType = assets.get(type);
-		if (assetsByType != null) {
-			for (RefCountedContainer assetRef : assetsByType.values())
-				out.add((T)assetRef.object);
-		}
-		return out;
+		return storage.getAllAssets(type, out);
 	}
 
-	/** Returns true if an asset with the specified name is loading, queued to be loaded, or has been loaded. */
 	public synchronized boolean contains (String fileName) {
-		if (tasks.size > 0 && tasks.first().assetDesc.fileName.equals(fileName)) return true;
-
-		for (int i = 0; i < loadQueue.size; i++)
-			if (loadQueue.get(i).fileName.equals(fileName)) return true;
-
+		if (taskScheduler.isCurrentTask(fileName)) return true;
+		if (taskScheduler.isInQueue(fileName)) return true;
 		return isLoaded(fileName);
 	}
 
-	/** Returns true if an asset with the specified name and type is loading, queued to be loaded, or has been loaded. */
 	public synchronized boolean contains (String fileName, Class type) {
-		if (tasks.size > 0) {
-			AssetDescriptor assetDesc = tasks.first().assetDesc;
+		AssetLoadingTask currentTask = taskScheduler.getCurrentTask();
+		if (currentTask != null) {
+			AssetDescriptor assetDesc = currentTask.assetDesc;
 			if (assetDesc.type == type && assetDesc.fileName.equals(fileName)) return true;
 		}
-
-		for (int i = 0; i < loadQueue.size; i++) {
-			AssetDescriptor assetDesc = loadQueue.get(i);
-			if (assetDesc.type == type && assetDesc.fileName.equals(fileName)) return true;
-		}
-
+		if (taskScheduler.isInQueue(fileName, type)) return true;
 		return isLoaded(fileName, type);
 	}
 
-	/** Removes the asset and all its dependencies, if they are not used by other assets.
-	 * @param fileName the file name */
 	public synchronized void unload (String fileName) {
-		// check if it's currently processed (and the first element in the stack, thus not a dependency) and cancel if necessary
-		if (tasks.size > 0) {
-			AssetLoadingTask currentTask = tasks.first();
-			if (currentTask.assetDesc.fileName.equals(fileName)) {
-				log.info("Unload (from tasks): " + fileName);
-				currentTask.cancel = true;
-				currentTask.unload();
-				return;
-			}
+		AssetLoadingTask currentTask = taskScheduler.getCurrentTask();
+		if (currentTask != null && currentTask.assetDesc.fileName.equals(fileName)) {
+			log.info("Unload (from tasks): " + fileName);
+			currentTask.cancel = true;
+			currentTask.unload();
+			return;
 		}
 
-		Class type = assetTypes.get(fileName);
+		Class type = storage.getAssetType(fileName);
 
-		// check if it's in the queue
-		int foundIndex = -1;
-		for (int i = 0; i < loadQueue.size; i++) {
-			if (loadQueue.get(i).fileName.equals(fileName)) {
-				foundIndex = i;
-				break;
-			}
-		}
+		int foundIndex = taskScheduler.removeFromQueue(fileName);
 		if (foundIndex != -1) {
-			toLoad--;
-			AssetDescriptor desc = loadQueue.removeIndex(foundIndex);
 			log.info("Unload (from queue): " + fileName);
-
-			// if the queued asset was already loaded, let the callback know it is available.
-			if (type != null && desc.params != null && desc.params.loadedCallback != null)
-				desc.params.loadedCallback.finishedLoading(this, desc.fileName, desc.type);
 			return;
 		}
 
 		if (type == null) throw new GdxRuntimeException("Asset not loaded: " + fileName);
 
-		RefCountedContainer assetRef = assets.get(type).get(fileName);
+		AssetStorage.AssetContainer assetRef = storage.getAssetContainer(fileName, type);
 
-		// if it is reference counted, decrement ref count and check if we can really get rid of it.
-		assetRef.refCount--;
-		if (assetRef.refCount <= 0) {
+		boolean shouldDispose = referenceCounter.decrementReferenceCount(fileName);
+		if (shouldDispose) {
 			log.info("Unload (dispose): " + fileName);
-
-			// if it is disposable dispose it
-			if (assetRef.object instanceof Disposable) ((Disposable)assetRef.object).dispose();
-
-			// remove the asset from the manager.
-			assetTypes.remove(fileName);
-			assets.get(type).remove(fileName);
-		} else
+			rollbackManager.disposeAsset(assetRef.object);
+			storage.removeAsset(fileName, type);
+		} else {
 			log.info("Unload (decrement): " + fileName);
+		}
 
-		// remove any dependencies (or just decrement their ref count).
-		Array<String> dependencies = assetDependencies.get(fileName);
+		Array<String> dependencies = storage.getDependencies(fileName);
 		if (dependencies != null) {
 			for (String dependency : dependencies)
 				if (isLoaded(dependency)) unload(dependency);
 		}
-		// remove dependencies if ref count < 0
-		if (assetRef.refCount <= 0) assetDependencies.remove(fileName);
+		if (shouldDispose) storage.removeDependencies(fileName);
 	}
 
-	/** @param asset the asset
-	 * @return whether the asset is contained in this manager */
 	public synchronized <T> boolean containsAsset (T asset) {
-		ObjectMap<String, RefCountedContainer> assetsByType = assets.get(asset.getClass());
-		if (assetsByType == null) return false;
-		for (RefCountedContainer assetRef : assetsByType.values())
-			if (assetRef.object == asset || asset.equals(assetRef.object)) return true;
-		return false;
+		return storage.containsAsset(asset);
 	}
 
-	/** @param asset the asset
-	 * @return the filename of the asset or null */
 	public synchronized <T> String getAssetFileName (T asset) {
-		for (Class assetType : assets.keys()) {
-			ObjectMap<String, RefCountedContainer> assetsByType = assets.get(assetType);
-			for (Entry<String, RefCountedContainer> entry : assetsByType) {
-				Object object = entry.value.object;
-				if (object == asset || asset.equals(object)) return entry.key;
-			}
-		}
-		return null;
+		return storage.getAssetFileName(asset);
 	}
 
-	/** @param assetDesc the AssetDescriptor of the asset
-	 * @return whether the asset is loaded */
 	public synchronized boolean isLoaded (AssetDescriptor assetDesc) {
 		return isLoaded(assetDesc.fileName);
 	}
 
-	/** @param fileName the file name of the asset
-	 * @return whether the asset is loaded */
 	public synchronized boolean isLoaded (String fileName) {
-		if (fileName == null) return false;
-		return assetTypes.containsKey(fileName);
+		return storage.isAssetLoaded(fileName);
 	}
 
-	/** @param fileName the file name of the asset
-	 * @return whether the asset is loaded */
 	public synchronized boolean isLoaded (String fileName, Class type) {
-		ObjectMap<String, RefCountedContainer> assetsByType = assets.get(type);
-		if (assetsByType == null) return false;
-		return assetsByType.get(fileName) != null;
+		return storage.isAssetLoaded(fileName, type);
 	}
 
-	/** Returns the default loader for the given type.
-	 * @param type The type of the loader to get
-	 * @return The loader capable of loading the type, or null if none exists */
 	public <T> AssetLoader getLoader (final Class<T> type) {
-		return getLoader(type, null);
+		return dependencyResolver.getLoader(type);
 	}
 
-	/** Returns the loader for the given type and the specified filename. If no loader exists for the specific filename, the
-	 * default loader for that type is returned.
-	 * @param type The type of the loader to get
-	 * @param fileName The filename of the asset to get a loader for, or null to get the default loader
-	 * @return The loader capable of loading the type and filename, or null if none exists */
 	public <T> AssetLoader getLoader (final Class<T> type, final String fileName) {
-		ObjectMap<String, AssetLoader> loaders = this.loaders.get(type);
-		if (loaders == null || loaders.size < 1) return null;
-		if (fileName == null) return loaders.get("");
-		AssetLoader result = null;
-		int length = -1;
-		for (Entry<String, AssetLoader> entry : loaders.entries()) {
-			if (entry.key.length() > length && fileName.endsWith(entry.key)) {
-				result = entry.value;
-				length = entry.key.length();
-			}
-		}
-		return result;
+		return dependencyResolver.getLoader(type, fileName);
 	}
 
-	/** Adds the given asset to the loading queue of the AssetManager.
-	 * @param fileName the file name (interpretation depends on {@link AssetLoader})
-	 * @param type the type of the asset. */
 	public synchronized <T> void load (String fileName, Class<T> type) {
 		load(fileName, type, null);
 	}
 
-	/** Adds the given asset to the loading queue of the AssetManager.
-	 * @param fileName the file name (interpretation depends on {@link AssetLoader})
-	 * @param type the type of the asset.
-	 * @param parameter parameters for the AssetLoader. */
 	public synchronized <T> void load (String fileName, Class<T> type, AssetLoaderParameters<T> parameter) {
 		AssetLoader loader = getLoader(type, fileName);
 		if (loader == null) throw new GdxRuntimeException("No loader for type: " + ClassReflection.getSimpleName(type));
 
-		// reset stats
-		if (loadQueue.size == 0) {
-			loaded = 0;
-			toLoad = 0;
-			peakTasks = 0;
-		}
+		taskScheduler.resetStats();
 
-		// check if an asset with the same name but a different type has already been added.
-
-		// check preload queue
-		for (int i = 0; i < loadQueue.size; i++) {
-			AssetDescriptor desc = loadQueue.get(i);
+		for (int i = 0; i < taskScheduler.loadQueue.size; i++) {
+			AssetDescriptor desc = taskScheduler.loadQueue.get(i);
 			if (desc.fileName.equals(fileName) && !desc.type.equals(type)) throw new GdxRuntimeException(
 				"Asset with name '" + fileName + "' already in preload queue, but has different type (expected: "
 					+ ClassReflection.getSimpleName(type) + ", found: " + ClassReflection.getSimpleName(desc.type) + ")");
 		}
 
-		// check task list
-		for (int i = 0; i < tasks.size; i++) {
-			AssetDescriptor desc = tasks.get(i).assetDesc;
-			if (desc.fileName.equals(fileName) && !desc.type.equals(type)) throw new GdxRuntimeException(
-				"Asset with name '" + fileName + "' already in task list, but has different type (expected: "
-					+ ClassReflection.getSimpleName(type) + ", found: " + ClassReflection.getSimpleName(desc.type) + ")");
-		}
+		Class taskType = taskScheduler.getTaskType(fileName);
+		if (taskType != null && !taskType.equals(type)) throw new GdxRuntimeException(
+			"Asset with name '" + fileName + "' already in task list, but has different type (expected: "
+				+ ClassReflection.getSimpleName(type) + ", found: " + ClassReflection.getSimpleName(taskType) + ")");
 
-		// check loaded assets
-		Class otherType = assetTypes.get(fileName);
+		Class otherType = storage.getAssetType(fileName);
 		if (otherType != null && !otherType.equals(type))
 			throw new GdxRuntimeException("Asset with name '" + fileName + "' already loaded, but has different type (expected: "
 				+ ClassReflection.getSimpleName(type) + ", found: " + ClassReflection.getSimpleName(otherType) + ")");
 
-		toLoad++;
 		AssetDescriptor assetDesc = new AssetDescriptor(fileName, type, parameter);
-		loadQueue.add(assetDesc);
-		log.debug("Queued: " + assetDesc);
+		taskScheduler.addToQueue(assetDesc);
 	}
 
-	/** Adds the given asset to the loading queue of the AssetManager.
-	 * @param desc the {@link AssetDescriptor} */
 	public synchronized void load (AssetDescriptor desc) {
 		load(desc.fileName, desc.type, desc.params);
 	}
 
-	/** Updates the AssetManager for a single task. Returns if the current task is still being processed or there are no tasks,
-	 * otherwise it finishes the current task and starts the next task.
-	 * @return true if all loading is finished. */
 	public synchronized boolean update () {
 		try {
-			if (tasks.size == 0) {
-				// loop until we have a new task ready to be processed
-				while (loadQueue.size != 0 && tasks.size == 0)
-					nextTask();
-				// have we not found a task? We are done!
-				if (tasks.size == 0) return true;
+			if (!taskScheduler.hasTasks()) {
+				while (taskScheduler.hasQueuedItems() && !taskScheduler.hasTasks())
+					taskScheduler.nextTask();
+				if (!taskScheduler.hasTasks()) return true;
 			}
-			return updateTask() && loadQueue.size == 0 && tasks.size == 0;
+			return taskScheduler.updateTask() && !taskScheduler.hasQueuedItems() && !taskScheduler.hasTasks();
 		} catch (Throwable t) {
-			handleTaskError(t);
-			return loadQueue.size == 0;
+			rollbackManager.handleTaskError(t);
+			return !taskScheduler.hasQueuedItems();
 		}
 	}
 
-	/** Updates the AssetManager continuously for the specified number of milliseconds, yielding the CPU to the loading thread
-	 * between updates. This may block for less time if all loading tasks are complete. This may block for more time if the portion
-	 * of a single task that happens in the GL thread takes a long time. On GWT, updates for a single task instead (see
-	 * {@link #update()}).
-	 * @return true if all loading is finished. */
 	public boolean update (int millis) {
 		if (Gdx.app.getType() == Application.ApplicationType.WebGL) return update();
 		long endTime = TimeUtils.millis() + millis;
@@ -443,13 +296,10 @@ public class AssetManager implements Disposable {
 		}
 	}
 
-	/** Returns true when all assets are loaded. Can be called from any thread but note {@link #update()} or related methods must
-	 * be called to process tasks. */
 	public synchronized boolean isFinished () {
-		return loadQueue.size == 0 && tasks.size == 0;
+		return taskScheduler.isFinished();
 	}
 
-	/** Blocks until all assets are loaded. */
 	public void finishLoading () {
 		log.debug("Waiting for loading to complete...");
 		while (!update())
@@ -457,28 +307,18 @@ public class AssetManager implements Disposable {
 		log.debug("Loading complete.");
 	}
 
-	/** Blocks until the specified asset is loaded.
-	 * @param assetDesc the AssetDescriptor of the asset */
 	public <T> T finishLoadingAsset (AssetDescriptor assetDesc) {
 		return finishLoadingAsset(assetDesc.fileName);
 	}
 
-	/** Blocks until the specified asset is loaded.
-	 * @param fileName the file name (interpretation depends on {@link AssetLoader}) */
 	public <T> T finishLoadingAsset (String fileName) {
 		log.debug("Waiting for asset to be loaded: " + fileName);
 		while (true) {
 			synchronized (this) {
-				Class<T> type = assetTypes.get(fileName);
-				if (type != null) {
-					ObjectMap<String, RefCountedContainer> assetsByType = assets.get(type);
-					if (assetsByType != null) {
-						RefCountedContainer assetContainer = assetsByType.get(fileName);
-						if (assetContainer != null) {
-							log.debug("Asset loaded: " + fileName);
-							return (T)assetContainer.object;
-						}
-					}
+				T asset = storage.getAsset(fileName);
+				if (asset != null) {
+					log.debug("Asset loaded: " + fileName);
+					return asset;
 				}
 				update();
 			}
@@ -486,216 +326,98 @@ public class AssetManager implements Disposable {
 		}
 	}
 
-	synchronized void injectDependencies (String parentAssetFilename, Array<AssetDescriptor> dependendAssetDescs) {
-		ObjectSet<String> injected = this.injected;
-		for (AssetDescriptor desc : dependendAssetDescs) {
-			if (injected.contains(desc.fileName)) continue; // Ignore subsequent dependencies if there are duplicates.
-			injected.add(desc.fileName);
-			injectDependency(parentAssetFilename, desc);
-		}
-		injected.clear(32);
+	@Override
+	public void onTaskCompleted (AssetLoadingTask task) {
 	}
 
-	private synchronized void injectDependency (String parentAssetFilename, AssetDescriptor dependendAssetDesc) {
-		// add the asset as a dependency of the parent asset
-		Array<String> dependencies = assetDependencies.get(parentAssetFilename);
-		if (dependencies == null) {
-			dependencies = new Array();
-			assetDependencies.put(parentAssetFilename, dependencies);
-		}
-		dependencies.add(dependendAssetDesc.fileName);
-
-		// if the asset is already loaded, increase its reference count.
-		if (isLoaded(dependendAssetDesc.fileName)) {
-			log.debug("Dependency already loaded: " + dependendAssetDesc);
-			Class type = assetTypes.get(dependendAssetDesc.fileName);
-			RefCountedContainer assetRef = assets.get(type).get(dependendAssetDesc.fileName);
-			assetRef.refCount++;
-			incrementRefCountedDependencies(dependendAssetDesc.fileName);
-		} else {
-			// else add a new task for the asset.
-			log.info("Loading dependency: " + dependendAssetDesc);
-			addTask(dependendAssetDesc);
-		}
+	@Override
+	public void onTaskFailed (AssetDescriptor assetDesc, RuntimeException ex) {
+		throw ex;
 	}
 
-	/** Removes a task from the loadQueue and adds it to the task stack. If the asset is already loaded (which can happen if it was
-	 * a dependency of a previously loaded asset) its reference count will be increased. */
-	private void nextTask () {
-		AssetDescriptor assetDesc = loadQueue.removeIndex(0);
-
-		// if the asset not meant to be reloaded and is already loaded, increase its reference count
-		if (isLoaded(assetDesc.fileName)) {
-			log.debug("Already loaded: " + assetDesc);
-			Class type = assetTypes.get(assetDesc.fileName);
-			RefCountedContainer assetRef = assets.get(type).get(assetDesc.fileName);
-			assetRef.refCount++;
-			incrementRefCountedDependencies(assetDesc.fileName);
-			if (assetDesc.params != null && assetDesc.params.loadedCallback != null)
-				assetDesc.params.loadedCallback.finishedLoading(this, assetDesc.fileName, assetDesc.type);
-			loaded++;
-		} else {
-			// else add a new task for the asset.
-			log.info("Loading: " + assetDesc);
-			addTask(assetDesc);
-		}
+	@Override
+	public void onDependencyAlreadyLoaded (AssetDescriptor dependendAssetDesc) {
 	}
 
-	/** Adds a {@link AssetLoadingTask} to the task stack for the given asset. */
-	private void addTask (AssetDescriptor assetDesc) {
-		AssetLoader loader = getLoader(assetDesc.type, assetDesc.fileName);
-		if (loader == null) throw new GdxRuntimeException("No loader for type: " + ClassReflection.getSimpleName(assetDesc.type));
-		tasks.add(new AssetLoadingTask(this, assetDesc, loader, executor));
-		peakTasks++;
+	@Override
+	public void onDependencyNeedsLoading (String parentAssetFilename, AssetDescriptor dependendAssetDesc) {
+		taskScheduler.injectTask(dependendAssetDesc);
 	}
 
-	/** Adds an asset to this AssetManager */
-	protected <T> void addAsset (final String fileName, Class<T> type, T asset) {
-		// add the asset to the filename lookup
-		assetTypes.put(fileName, type);
-
-		// add the asset to the type lookup
-		ObjectMap<String, RefCountedContainer> typeToAssets = assets.get(type);
-		if (typeToAssets == null) {
-			typeToAssets = new ObjectMap<String, RefCountedContainer>();
-			assets.put(type, typeToAssets);
-		}
-		RefCountedContainer assetRef = new RefCountedContainer();
-		assetRef.object = asset;
-		typeToAssets.put(fileName, assetRef);
+	@Override
+	public <T, P extends AssetLoaderParameters<T>> void invokeLoadAsync (AsynchronousAssetLoader<T, P> loader, String fileName,
+		FileHandle file, P parameter) {
+		loader.loadAsync(this, fileName, file, parameter);
 	}
 
-	/** Updates the current task on the top of the task stack.
-	 * @return true if the asset is loaded or the task was cancelled. */
-	private boolean updateTask () {
-		AssetLoadingTask task = tasks.peek();
-
-		boolean complete = true;
-		try {
-			complete = task.cancel || task.update();
-		} catch (RuntimeException ex) {
-			task.cancel = true;
-			taskFailed(task.assetDesc, ex);
-		}
-
-		// if the task has been cancelled or has finished loading
-		if (complete) {
-			// increase the number of loaded assets and pop the task from the stack
-			if (tasks.size == 1) {
-				loaded++;
-				peakTasks = 0;
-			}
-			tasks.pop();
-
-			if (task.cancel) return true;
-
-			addAsset(task.assetDesc.fileName, task.assetDesc.type, task.asset);
-
-			// otherwise, if a listener was found in the parameter invoke it
-			if (task.assetDesc.params != null && task.assetDesc.params.loadedCallback != null)
-				task.assetDesc.params.loadedCallback.finishedLoading(this, task.assetDesc.fileName, task.assetDesc.type);
-
-			long endTime = TimeUtils.nanoTime();
-			log.debug("Loaded: " + (endTime - task.startTime) / 1000000f + "ms " + task.assetDesc);
-
-			return true;
-		}
-		return false;
+	@Override
+	public <T, P extends AssetLoaderParameters<T>> T invokeLoadSync (AsynchronousAssetLoader<T, P> loader, String fileName,
+		FileHandle file, P parameter) {
+		return loader.loadSync(this, fileName, file, parameter);
 	}
 
-	/** Called when a task throws an exception during loading. The default implementation rethrows the exception. A subclass may
-	 * supress the default implementation when loading assets where loading failure is recoverable. */
+	@Override
+	public <T, P extends AssetLoaderParameters<T>> void invokeUnloadAsync (AsynchronousAssetLoader<T, P> loader, String fileName,
+		FileHandle file, P parameter) {
+		loader.unloadAsync(this, fileName, file, parameter);
+	}
+
+	@Override
+	public <T, P extends AssetLoaderParameters<T>> T invokeSyncLoad (SynchronousAssetLoader<T, P> loader, String fileName,
+		FileHandle file, P parameter) {
+		return loader.load(this, fileName, file, parameter);
+	}
+
+	@Override
+	public <T> void invokeLoadedCallback (AssetLoaderParameters.LoadedCallback callback, String fileName, Class<T> type) {
+		callback.finishedLoading(this, fileName, type);
+	}
+
+	@Override
+	public AssetLoadingTask createTask (AssetDescriptor assetDesc, AssetLoader loader) {
+		return new AssetLoadingTask(this, dependencyResolver, assetDesc, loader, executor);
+	}
+
 	protected void taskFailed (AssetDescriptor assetDesc, RuntimeException ex) {
 		throw ex;
 	}
 
-	private void incrementRefCountedDependencies (String parent) {
-		Array<String> dependencies = assetDependencies.get(parent);
-		if (dependencies == null) return;
-
-		for (String dependency : dependencies) {
-			Class type = assetTypes.get(dependency);
-			RefCountedContainer assetRef = assets.get(type).get(dependency);
-			assetRef.refCount++;
-			incrementRefCountedDependencies(dependency);
-		}
+	protected <T> void addAsset (final String fileName, Class<T> type, T asset) {
+		storage.addAsset(fileName, type, asset);
 	}
 
-	/** Handles a runtime/loading error in {@link #update()} by optionally invoking the {@link AssetErrorListener}.
-	 * @param t */
 	private void handleTaskError (Throwable t) {
-		log.error("Error loading asset.", t);
-
-		if (tasks.isEmpty()) throw new GdxRuntimeException(t);
-
-		// pop the faulty task from the stack
-		AssetLoadingTask task = tasks.pop();
-		AssetDescriptor assetDesc = task.assetDesc;
-
-		// remove all dependencies
-		if (task.dependenciesLoaded && task.dependencies != null) {
-			for (AssetDescriptor desc : task.dependencies)
-				unload(desc.fileName);
-		}
-
-		// clear the rest of the stack
-		tasks.clear();
-
-		// inform the listener that something bad happened
-		if (listener != null)
-			listener.error(assetDesc, t);
-		else
-			throw new GdxRuntimeException(t);
+		rollbackManager.handleTaskError(t);
 	}
 
-	/** Sets a new {@link AssetLoader} for the given type.
-	 * @param type the type of the asset
-	 * @param loader the loader */
 	public synchronized <T, P extends AssetLoaderParameters<T>> void setLoader (Class<T> type, AssetLoader<T, P> loader) {
 		setLoader(type, null, loader);
 	}
 
-	/** Sets a new {@link AssetLoader} for the given type.
-	 * @param type the type of the asset
-	 * @param suffix the suffix the filename must have for this loader to be used or null to specify the default loader.
-	 * @param loader the loader */
 	public synchronized <T, P extends AssetLoaderParameters<T>> void setLoader (Class<T> type, String suffix,
 		AssetLoader<T, P> loader) {
 		if (type == null) throw new IllegalArgumentException("type cannot be null.");
 		if (loader == null) throw new IllegalArgumentException("loader cannot be null.");
 		log.debug("Loader set: " + ClassReflection.getSimpleName(type) + " -> " + ClassReflection.getSimpleName(loader.getClass()));
-		ObjectMap<String, AssetLoader> loaders = this.loaders.get(type);
-		if (loaders == null) this.loaders.put(type, loaders = new ObjectMap<String, AssetLoader>());
-		loaders.put(suffix == null ? "" : suffix, loader);
+		dependencyResolver.setLoader(type, suffix, loader);
 	}
 
-	/** @return the number of loaded assets */
 	public synchronized int getLoadedAssets () {
-		return assetTypes.size;
+		return storage.getLoadedAssetCount();
 	}
 
-	/** @return the number of currently queued assets */
 	public synchronized int getQueuedAssets () {
-		return loadQueue.size + tasks.size;
+		return taskScheduler.getQueuedAssetCount();
 	}
 
-	/** @return the progress in percent of completion. */
 	public synchronized float getProgress () {
-		if (toLoad == 0) return 1;
-		float fractionalLoaded = loaded;
-		if (peakTasks > 0) {
-			fractionalLoaded += ((peakTasks - tasks.size) / (float)peakTasks);
-		}
-		return Math.min(1, fractionalLoaded / toLoad);
+		return taskScheduler.getProgress();
 	}
 
-	/** Sets an {@link AssetErrorListener} to be invoked in case loading an asset failed.
-	 * @param listener the listener or null */
 	public synchronized void setErrorListener (AssetErrorListener listener) {
-		this.listener = listener;
+		rollbackManager.setErrorListener(listener);
 	}
 
-	/** Disposes all assets in the manager and stops all asynchronous loading. */
 	@Override
 	public void dispose () {
 		log.debug("Disposing.");
@@ -703,47 +425,36 @@ public class AssetManager implements Disposable {
 		executor.dispose();
 	}
 
-	/** Clears and disposes all assets and the preloading queue. */
 	public void clear () {
 		synchronized (this) {
-			loadQueue.clear();
+			taskScheduler.clearQueue();
 		}
-
-		// Lock is temporarily released to yield to blocked executor threads
-		// A pending async task can cause a deadlock if we do not release
 
 		finishLoading();
 
 		synchronized (this) {
 			ObjectIntMap<String> dependencyCount = new ObjectIntMap<String>();
-			while (assetTypes.size > 0) {
-				// for each asset, figure out how often it was referenced
+			while (storage.getLoadedAssetCount() > 0) {
 				dependencyCount.clear(51);
-				Array<String> assets = assetTypes.keys().toArray();
+				Array<String> assets = storage.getAssetNames();
 				for (String asset : assets) {
-					Array<String> dependencies = assetDependencies.get(asset);
+					Array<String> dependencies = storage.getDependencies(asset);
 					if (dependencies == null) continue;
 					for (String dependency : dependencies)
 						dependencyCount.getAndIncrement(dependency, 0, 1);
 				}
 
-				// only dispose of assets that are root assets (not referenced)
 				for (String asset : assets)
 					if (dependencyCount.get(asset, 0) == 0) unload(asset);
 			}
 
-			this.assets.clear(51);
-			this.assetTypes.clear(51);
-			this.assetDependencies.clear(51);
-			this.loaded = 0;
-			this.toLoad = 0;
-			this.peakTasks = 0;
-			this.loadQueue.clear();
-			this.tasks.clear();
+			storage.clear(51);
+			taskScheduler.resetCounters();
+			taskScheduler.clearQueue();
+			taskScheduler.clearTasks();
 		}
 	}
 
-	/** @return the {@link Logger} used by the {@link AssetManager} */
 	public Logger getLogger () {
 		return log;
 	}
@@ -752,26 +463,17 @@ public class AssetManager implements Disposable {
 		log = logger;
 	}
 
-	/** Returns the reference count of an asset.
-	 * @param fileName */
 	public synchronized int getReferenceCount (String fileName) {
-		Class type = assetTypes.get(fileName);
-		if (type == null) throw new GdxRuntimeException("Asset not loaded: " + fileName);
-		return assets.get(type).get(fileName).refCount;
+		return referenceCounter.getReferenceCount(fileName);
 	}
 
-	/** Sets the reference count of an asset.
-	 * @param fileName */
 	public synchronized void setReferenceCount (String fileName, int refCount) {
-		Class type = assetTypes.get(fileName);
-		if (type == null) throw new GdxRuntimeException("Asset not loaded: " + fileName);
-		assets.get(type).get(fileName).refCount = refCount;
+		referenceCounter.setReferenceCount(fileName, refCount);
 	}
 
-	/** @return a string containing ref count and dependency information for all assets. */
 	public synchronized String getDiagnostics () {
 		StringBuilder buffer = new StringBuilder(256);
-		for (Entry<String, Class> entry : assetTypes) {
+		for (Entry<String, Class> entry : storage.assetTypes) {
 			String fileName = entry.key;
 			Class type = entry.value;
 
@@ -780,9 +482,9 @@ public class AssetManager implements Disposable {
 			buffer.append(", ");
 			buffer.append(ClassReflection.getSimpleName(type));
 			buffer.append(", refs: ");
-			buffer.append(assets.get(type).get(fileName).refCount);
+			buffer.append(storage.getAssetContainer(fileName, type).refCount);
 
-			Array<String> dependencies = assetDependencies.get(fileName);
+			Array<String> dependencies = storage.getDependencies(fileName);
 			if (dependencies != null) {
 				buffer.append(", deps: [");
 				for (String dep : dependencies) {
@@ -795,23 +497,15 @@ public class AssetManager implements Disposable {
 		return buffer.toString();
 	}
 
-	/** @return the file names of all loaded assets. */
 	public synchronized Array<String> getAssetNames () {
-		return assetTypes.keys().toArray();
+		return storage.getAssetNames();
 	}
 
-	/** @return the dependencies of an asset or null if the asset has no dependencies. */
 	public synchronized Array<String> getDependencies (String fileName) {
-		return assetDependencies.get(fileName);
+		return storage.getDependencies(fileName);
 	}
 
-	/** @return the type of a loaded asset. */
 	public synchronized Class getAssetType (String fileName) {
-		return assetTypes.get(fileName);
-	}
-
-	static class RefCountedContainer {
-		Object object;
-		int refCount = 1;
+		return storage.getAssetType(fileName);
 	}
 }

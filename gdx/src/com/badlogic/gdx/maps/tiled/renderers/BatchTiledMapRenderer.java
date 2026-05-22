@@ -16,6 +16,27 @@
 
 package com.badlogic.gdx.maps.tiled.renderers;
 
+import static com.badlogic.gdx.graphics.g2d.Batch.C1;
+import static com.badlogic.gdx.graphics.g2d.Batch.C2;
+import static com.badlogic.gdx.graphics.g2d.Batch.C3;
+import static com.badlogic.gdx.graphics.g2d.Batch.C4;
+import static com.badlogic.gdx.graphics.g2d.Batch.U1;
+import static com.badlogic.gdx.graphics.g2d.Batch.U2;
+import static com.badlogic.gdx.graphics.g2d.Batch.U3;
+import static com.badlogic.gdx.graphics.g2d.Batch.U4;
+import static com.badlogic.gdx.graphics.g2d.Batch.V1;
+import static com.badlogic.gdx.graphics.g2d.Batch.V2;
+import static com.badlogic.gdx.graphics.g2d.Batch.V3;
+import static com.badlogic.gdx.graphics.g2d.Batch.V4;
+import static com.badlogic.gdx.graphics.g2d.Batch.X1;
+import static com.badlogic.gdx.graphics.g2d.Batch.X2;
+import static com.badlogic.gdx.graphics.g2d.Batch.X3;
+import static com.badlogic.gdx.graphics.g2d.Batch.X4;
+import static com.badlogic.gdx.graphics.g2d.Batch.Y1;
+import static com.badlogic.gdx.graphics.g2d.Batch.Y2;
+import static com.badlogic.gdx.graphics.g2d.Batch.Y3;
+import static com.badlogic.gdx.graphics.g2d.Batch.Y4;
+
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.OrthographicCamera;
 import com.badlogic.gdx.graphics.g2d.Batch;
@@ -32,7 +53,7 @@ import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.utils.Disposable;
 
 public abstract class BatchTiledMapRenderer implements TiledMapRenderer, Disposable {
-	static protected final int NUM_VERTICES = TiledMapRendererHelper.NUM_VERTICES;
+	static protected final int NUM_VERTICES = 20;
 
 	protected TiledMap map;
 
@@ -111,34 +132,21 @@ public abstract class BatchTiledMapRenderer implements TiledMapRenderer, Disposa
 	@Override
 	public void render () {
 		beginRender();
-		TiledMapRendererHelper.visitLayers(map, renderVisitor);
+		for (MapLayer layer : map.getLayers()) {
+			renderMapLayer(layer);
+		}
 		endRender();
 	}
 
 	@Override
 	public void render (int[] layers) {
 		beginRender();
-		TiledMapRendererHelper.visitLayers(map, layers, renderVisitor);
+		for (int layerIdx : layers) {
+			MapLayer layer = map.getLayers().get(layerIdx);
+			renderMapLayer(layer);
+		}
 		endRender();
 	}
-
-	/** Visitor for Batch rendering: dispatches to the appropriate render method for each layer type. */
-	private final TiledMapRendererHelper.LayerVisitor renderVisitor = new TiledMapRendererHelper.LayerVisitor() {
-		@Override
-		public void visitTileLayer (TiledMapTileLayer layer, int layerIndex) {
-			renderTileLayer(layer);
-		}
-
-		@Override
-		public void visitImageLayer (TiledMapImageLayer layer, int layerIndex) {
-			renderImageLayer(layer);
-		}
-
-		@Override
-		public void visitObjectLayer (MapLayer layer, int layerIndex) {
-			renderObjects(layer);
-		}
-	};
 
 	public void renderMapLayer (MapLayer layer) {
 		if (!layer.isVisible()) return;
@@ -172,20 +180,167 @@ public abstract class BatchTiledMapRenderer implements TiledMapRenderer, Disposa
 
 	}
 
-	/** Calculates the float color for rendering a tile layer, taking into account the layer's tint color and opacity.
-	 * @param layer The tile layer to render.
-	 * @param batchColor The current color of the batch.
-	 * @return The float color value to use for rendering. */
-	protected float getTileLayerColor (TiledMapTileLayer layer, Color batchColor) {
-		return TiledMapRendererHelper.getTileLayerColor(layer, batchColor);
+	@Override
+	public void renderImageLayer (TiledMapImageLayer layer) {
+		final Color batchColor = batch.getColor();
+
+		final float color = getImageLayerColor(layer, batchColor);
+
+		final float[] vertices = this.vertices;
+
+		TextureRegion region = layer.getTextureRegion();
+
+		if (region == null) {
+			return;
+		}
+
+		final float x = layer.getX();
+		final float y = layer.getY();
+		final float x1 = x * unitScale - viewBounds.x * (layer.getParallaxX() - 1);
+		final float y1 = y * unitScale - viewBounds.y * (layer.getParallaxY() - 1);
+		final float x2 = x1 + region.getRegionWidth() * unitScale;
+		final float y2 = y1 + region.getRegionHeight() * unitScale;
+
+		imageBounds.set(x1, y1, x2 - x1, y2 - y1);
+
+		if (!layer.isRepeatX() && !layer.isRepeatY()) {
+			if (viewBounds.contains(imageBounds) || viewBounds.overlaps(imageBounds)) {
+				final float u1 = region.getU();
+				final float v1 = region.getV2();
+				final float u2 = region.getU2();
+				final float v2 = region.getV();
+
+				vertices[X1] = x1;
+				vertices[Y1] = y1;
+				vertices[C1] = color;
+				vertices[U1] = u1;
+				vertices[V1] = v1;
+
+				vertices[X2] = x1;
+				vertices[Y2] = y2;
+				vertices[C2] = color;
+				vertices[U2] = u1;
+				vertices[V2] = v2;
+
+				vertices[X3] = x2;
+				vertices[Y3] = y2;
+				vertices[C3] = color;
+				vertices[U3] = u2;
+				vertices[V3] = v2;
+
+				vertices[X4] = x2;
+				vertices[Y4] = y1;
+				vertices[C4] = color;
+				vertices[U4] = u2;
+				vertices[V4] = v1;
+
+				batch.draw(region.getTexture(), vertices, 0, NUM_VERTICES);
+			}
+		} else {
+
+			// Determine number of times to repeat image across X and Y, + 4 for padding to avoid pop in/out
+			int repeatX = layer.isRepeatX() ? (int)Math.ceil((viewBounds.width / imageBounds.width) + 4) : 0;
+			int repeatY = layer.isRepeatY() ? (int)Math.ceil((viewBounds.height / imageBounds.height) + 4) : 0;
+
+			// Calculate the offset of the first image to align with the camera
+			float startX = viewBounds.x;
+			float startY = viewBounds.y;
+			startX = startX - (startX % imageBounds.width);
+			startY = startY - (startY % imageBounds.height);
+
+			for (int i = 0; i <= repeatX; i++) {
+				for (int j = 0; j <= repeatY; j++) {
+					float rx1 = x1;
+					float ry1 = y1;
+					float rx2 = x2;
+					float ry2 = y2;
+
+					// Use (i -2)/(j-2) to begin placing our repeating images outside the camera.
+					// In case the image is offset, we must negate this using + (x1% imageBounds.width)
+					// It's a way to get the remainder of how many images would fit between its starting position and 0
+					if (layer.isRepeatX()) {
+						rx1 = startX + ((i - 2) * imageBounds.width) + (x1 % imageBounds.width);
+						rx2 = rx1 + imageBounds.width;
+					}
+
+					if (layer.isRepeatY()) {
+						ry1 = startY + ((j - 2) * imageBounds.height) + (y1 % imageBounds.height);
+						ry2 = ry1 + imageBounds.height;
+					}
+
+					repeatedImageBounds.set(rx1, ry1, rx2 - rx1, ry2 - ry1);
+
+					if (viewBounds.contains(repeatedImageBounds) || viewBounds.overlaps(repeatedImageBounds)) {
+						final float ru1 = region.getU();
+						final float rv1 = region.getV2();
+						final float ru2 = region.getU2();
+						final float rv2 = region.getV();
+
+						vertices[X1] = rx1;
+						vertices[Y1] = ry1;
+						vertices[C1] = color;
+						vertices[U1] = ru1;
+						vertices[V1] = rv1;
+
+						vertices[X2] = rx1;
+						vertices[Y2] = ry2;
+						vertices[C2] = color;
+						vertices[U2] = ru1;
+						vertices[V2] = rv2;
+
+						vertices[X3] = rx2;
+						vertices[Y3] = ry2;
+						vertices[C3] = color;
+						vertices[U3] = ru2;
+						vertices[V3] = rv2;
+
+						vertices[X4] = rx2;
+						vertices[Y4] = ry1;
+						vertices[C4] = color;
+						vertices[U4] = ru2;
+						vertices[V4] = rv1;
+
+						batch.draw(region.getTexture(), vertices, 0, NUM_VERTICES);
+					}
+				}
+			}
+		}
 	}
 
-	/** Calculates the float color for rendering an image layer, taking into account the layer's tint color and opacity.
-	 * @param layer The image layer to render.
+	/** Calculates the float color for rendering an image layer, taking into account the layer's tint color, opacity, and whether
+	 * the image format supports transparency then multiplying is against the batchColor
+	 *
+	 * @param layer The layer to render.
 	 * @param batchColor The current color of the batch.
 	 * @return The float color value to use for rendering. */
 	protected float getImageLayerColor (TiledMapImageLayer layer, Color batchColor) {
-		return TiledMapRendererHelper.getImageLayerColor(layer, batchColor);
+
+		final Color combinedTint = layer.getCombinedTintColor();
+
+		// Check if layer supports transparency
+		boolean supportsTransparency = layer.supportsTransparency();
+
+		// If the Image Layer supports transparency we do not want to modify the combined tint during rendering
+		// and if the Image Layer does not support transparency, we want to multiply the combined tint values, by its alpha
+		float alphaMultiplier = supportsTransparency ? 1f : combinedTint.a;
+		// Only modify opacity by combinedTint.b if Image Layer supports transparency
+		float opacityMultiplier = supportsTransparency ? combinedTint.a : 1f;
+
+		// For image layer rendering multiply all by alpha
+		// except for opacity when image layer does not support transparency
+		return Color.toFloatBits(batchColor.r * (combinedTint.r * alphaMultiplier),
+			batchColor.g * (combinedTint.g * alphaMultiplier), batchColor.b * (combinedTint.b * alphaMultiplier),
+			batchColor.a * (layer.getOpacity() * opacityMultiplier));
+	}
+
+	/** Calculates the float color for rendering a tile layer, taking into account the layer's tint color and opacity, then
+	 * multiplying is against the batchColor
+	 *
+	 * @param layer
+	 * @param batchColor */
+	protected float getTileLayerColor (TiledMapTileLayer layer, Color batchColor) {
+		return Color.toFloatBits(batchColor.r * layer.getCombinedTintColor().r, batchColor.g * layer.getCombinedTintColor().g,
+			batchColor.b * layer.getCombinedTintColor().b, batchColor.a * layer.getCombinedTintColor().a * layer.getOpacity());
 	}
 
 	/** Called before the rendering of all layers starts. */
@@ -197,101 +352,6 @@ public abstract class BatchTiledMapRenderer implements TiledMapRenderer, Disposa
 	/** Called after the rendering of all layers ended. */
 	protected void endRender () {
 		batch.end();
-	}
-
-	/** Renders a single tile cell. Handles vertex assembly, texture coordinate flipping and rotations.
-	 * @param cell The tile cell to render
-	 * @param x The x position to render the tile at
-	 * @param y The y position to render the tile at
-	 * @param color The color to use for rendering
-	 * @return true if the cell was rendered, false otherwise */
-	protected boolean renderCell (TiledMapTileLayer.Cell cell, float x, float y, float color) {
-		if (cell == null) return false;
-		final TiledMapTile tile = cell.getTile();
-		if (tile == null) return false;
-
-		final boolean flipX = cell.getFlipHorizontally();
-		final boolean flipY = cell.getFlipVertically();
-		final int rotations = cell.getRotation();
-
-		TextureRegion region = tile.getTextureRegion();
-
-		TiledMapRendererHelper.fillTileVertices(vertices, x, y, unitScale, tile, region, color, flipX, flipY, rotations, 0, 0);
-		batch.draw(region.getTexture(), vertices, 0, NUM_VERTICES);
-		return true;
-	}
-
-	/** Renders an image layer at the given coordinates. Handles repeating, visibility checks, and vertex assembly.
-	 * Subclasses should calculate the appropriate x1, y1, x2, y2 coordinates for their projection type and then
-	 * call this method to handle the actual rendering.
-	 * @param layer The image layer to render
-	 * @param x1 The left x coordinate
-	 * @param y1 The bottom y coordinate
-	 * @param x2 The right x coordinate
-	 * @param y2 The top y coordinate */
-	protected void renderImageLayerAt (TiledMapImageLayer layer, float x1, float y1, float x2, float y2) {
-		final Color batchColor = batch.getColor();
-		final float color = TiledMapRendererHelper.getImageLayerColor(layer, batchColor);
-		final float[] vertices = this.vertices;
-
-		TextureRegion region = layer.getTextureRegion();
-		if (region == null) {
-			return;
-		}
-
-		imageBounds.set(x1, y1, x2 - x1, y2 - y1);
-
-		if (!layer.isRepeatX() && !layer.isRepeatY()) {
-			if (viewBounds.contains(imageBounds) || viewBounds.overlaps(imageBounds)) {
-				TiledMapRendererHelper.fillImageVertices(vertices, x1, y1, x2, y2, region, color);
-				batch.draw(region.getTexture(), vertices, 0, NUM_VERTICES);
-			}
-		} else {
-			final float imageWidth = imageBounds.width;
-			final float imageHeight = imageBounds.height;
-
-			int[] repeatCounts = TiledMapRendererHelper.calculateRepeatCounts(
-				viewBounds.width, viewBounds.height, imageWidth, imageHeight,
-				layer.isRepeatX(), layer.isRepeatY());
-			int repeatX = repeatCounts[0];
-			int repeatY = repeatCounts[1];
-
-			float[] repeatStart = TiledMapRendererHelper.calculateRepeatStart(
-				viewBounds.x, viewBounds.y, imageWidth, imageHeight);
-			float startX = repeatStart[0];
-			float startY = repeatStart[1];
-
-			for (int i = 0; i <= repeatX; i++) {
-				for (int j = 0; j <= repeatY; j++) {
-					float[] coords = TiledMapRendererHelper.calculateRepeatedImageCoords(
-						x1, y1, x2, y2, imageWidth, imageHeight,
-						layer.isRepeatX(), layer.isRepeatY(),
-						startX, startY, i, j);
-					float rx1 = coords[0];
-					float ry1 = coords[1];
-					float rx2 = coords[2];
-					float ry2 = coords[3];
-
-					repeatedImageBounds.set(rx1, ry1, rx2 - rx1, ry2 - ry1);
-
-					if (viewBounds.contains(repeatedImageBounds) || viewBounds.overlaps(repeatedImageBounds)) {
-						TiledMapRendererHelper.fillImageVertices(vertices, rx1, ry1, rx2, ry2, region, color);
-						batch.draw(region.getTexture(), vertices, 0, NUM_VERTICES);
-					}
-				}
-			}
-		}
-	}
-
-	@Override
-	public void renderImageLayer (TiledMapImageLayer layer) {
-		final float x = layer.getX();
-		final float y = layer.getY();
-		final float x1 = x * unitScale - viewBounds.x * (layer.getParallaxX() - 1);
-		final float y1 = y * unitScale - viewBounds.y * (layer.getParallaxY() - 1);
-		final float x2 = x1 + layer.getTextureRegion().getRegionWidth() * unitScale;
-		final float y2 = y1 + layer.getTextureRegion().getRegionHeight() * unitScale;
-		renderImageLayerAt(layer, x1, y1, x2, y2);
 	}
 
 	@Override

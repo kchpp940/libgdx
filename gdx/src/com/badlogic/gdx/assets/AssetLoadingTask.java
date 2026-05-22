@@ -33,7 +33,6 @@ import com.badlogic.gdx.utils.async.AsyncTask;
  * 
  * @author mzechner */
 class AssetLoadingTask implements AsyncTask<Void> {
-	AssetManager manager;
 	final AssetDescriptor assetDesc;
 	final AssetLoader loader;
 	final AsyncExecutor executor;
@@ -48,12 +47,17 @@ class AssetLoadingTask implements AsyncTask<Void> {
 
 	volatile boolean cancel;
 
-	public AssetLoadingTask (AssetManager manager, AssetDescriptor assetDesc, AssetLoader loader, AsyncExecutor threadPool) {
-		this.manager = manager;
+	private final AssetLoaderInvoker loaderInvoker;
+	private final AssetDependencyResolver dependencyResolver;
+
+	public AssetLoadingTask (AssetLoaderInvoker loaderInvoker, AssetDependencyResolver dependencyResolver,
+		AssetDescriptor assetDesc, AssetLoader loader, AsyncExecutor threadPool) {
+		this.loaderInvoker = loaderInvoker;
+		this.dependencyResolver = dependencyResolver;
 		this.assetDesc = assetDesc;
 		this.loader = loader;
 		this.executor = threadPool;
-		startTime = manager.log.getLevel() == Logger.DEBUG ? TimeUtils.nanoTime() : 0;
+		startTime = TimeUtils.nanoTime();
 	}
 
 	/** Loads parts of the asset asynchronously if the loader is an {@link AsynchronousAssetLoader}. */
@@ -65,14 +69,13 @@ class AssetLoadingTask implements AsyncTask<Void> {
 			dependencies = asyncLoader.getDependencies(assetDesc.fileName, resolve(loader, assetDesc), assetDesc.params);
 			if (dependencies != null) {
 				removeDuplicates(dependencies);
-				manager.injectDependencies(assetDesc.fileName, dependencies);
+				dependencyResolver.injectDependencies(assetDesc.fileName, dependencies);
 			} else {
-				// if we have no dependencies, we load the async part of the task immediately.
-				asyncLoader.loadAsync(manager, assetDesc.fileName, resolve(loader, assetDesc), assetDesc.params);
+				loaderInvoker.invokeLoadAsync(asyncLoader, assetDesc.fileName, resolve(loader, assetDesc), assetDesc.params);
 				asyncDone = true;
 			}
 		} else {
-			asyncLoader.loadAsync(manager, assetDesc.fileName, resolve(loader, assetDesc), assetDesc.params);
+			loaderInvoker.invokeLoadAsync(asyncLoader, assetDesc.fileName, resolve(loader, assetDesc), assetDesc.params);
 			asyncDone = true;
 		}
 		return null;
@@ -98,13 +101,13 @@ class AssetLoadingTask implements AsyncTask<Void> {
 			dependenciesLoaded = true;
 			dependencies = syncLoader.getDependencies(assetDesc.fileName, resolve(loader, assetDesc), assetDesc.params);
 			if (dependencies == null) {
-				asset = syncLoader.load(manager, assetDesc.fileName, resolve(loader, assetDesc), assetDesc.params);
+				asset = loaderInvoker.invokeSyncLoad(syncLoader, assetDesc.fileName, resolve(loader, assetDesc), assetDesc.params);
 				return;
 			}
 			removeDuplicates(dependencies);
-			manager.injectDependencies(assetDesc.fileName, dependencies);
+			dependencyResolver.injectDependencies(assetDesc.fileName, dependencies);
 		} else
-			asset = syncLoader.load(manager, assetDesc.fileName, resolve(loader, assetDesc), assetDesc.params);
+			asset = loaderInvoker.invokeSyncLoad(syncLoader, assetDesc.fileName, resolve(loader, assetDesc), assetDesc.params);
 	}
 
 	private void handleAsyncLoader () {
@@ -120,26 +123,28 @@ class AssetLoadingTask implements AsyncTask<Void> {
 				}
 				dependenciesLoaded = true;
 				if (asyncDone)
-					asset = asyncLoader.loadSync(manager, assetDesc.fileName, resolve(loader, assetDesc), assetDesc.params);
+					asset = loaderInvoker.invokeLoadSync(asyncLoader, assetDesc.fileName, resolve(loader, assetDesc),
+						assetDesc.params);
 			}
 		} else if (loadFuture == null && !asyncDone)
 			loadFuture = executor.submit(this);
 		else if (asyncDone)
-			asset = asyncLoader.loadSync(manager, assetDesc.fileName, resolve(loader, assetDesc), assetDesc.params);
+			asset = loaderInvoker.invokeLoadSync(asyncLoader, assetDesc.fileName, resolve(loader, assetDesc), assetDesc.params);
 		else if (loadFuture.isDone()) {
 			try {
 				loadFuture.get();
 			} catch (Exception e) {
 				throw new GdxRuntimeException("Couldn't load asset: " + assetDesc.fileName, e);
 			}
-			asset = asyncLoader.loadSync(manager, assetDesc.fileName, resolve(loader, assetDesc), assetDesc.params);
+			asset = loaderInvoker.invokeLoadSync(asyncLoader, assetDesc.fileName, resolve(loader, assetDesc), assetDesc.params);
 		}
 	}
 
 	/** Called when this task is the task that is currently being processed and it is unloaded. */
 	public void unload () {
 		if (loader instanceof AsynchronousAssetLoader)
-			((AsynchronousAssetLoader)loader).unloadAsync(manager, assetDesc.fileName, resolve(loader, assetDesc), assetDesc.params);
+			loaderInvoker.invokeUnloadAsync((AsynchronousAssetLoader)loader, assetDesc.fileName, resolve(loader, assetDesc),
+				assetDesc.params);
 	}
 
 	private FileHandle resolve (AssetLoader loader, AssetDescriptor assetDesc) {

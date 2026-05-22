@@ -16,6 +16,8 @@
 
 package com.badlogic.gdx.maps.tiled.renderers;
 
+import static com.badlogic.gdx.graphics.g2d.Batch.*;
+
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.GL20;
@@ -31,10 +33,10 @@ import com.badlogic.gdx.maps.tiled.TiledMapImageLayer;
 import com.badlogic.gdx.maps.tiled.TiledMapRenderer;
 import com.badlogic.gdx.maps.tiled.TiledMapTile;
 import com.badlogic.gdx.maps.tiled.TiledMapTileLayer;
+import com.badlogic.gdx.maps.tiled.TiledMapTileLayer.Cell;
 import com.badlogic.gdx.math.Matrix4;
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.utils.Disposable;
-import com.badlogic.gdx.utils.IdentityMap;
 
 /** Renders ortho tiles by caching geometry on the GPU. How much is cached is controlled by {@link #setOverCache(float)}. When the
  * view reaches the edge of the cached tiles, the cache is rebuilt at the new view position.
@@ -45,7 +47,7 @@ import com.badlogic.gdx.utils.IdentityMap;
  * @author Nathan Sweet */
 public class OrthoCachedTiledMapRenderer implements TiledMapRenderer, Disposable {
 	static private final float tolerance = 0.00001f;
-	static protected final int NUM_VERTICES = TiledMapRendererHelper.NUM_VERTICES;
+	static protected final int NUM_VERTICES = 20;
 
 	protected final TiledMap map;
 	protected final SpriteCache spriteCache;
@@ -62,13 +64,6 @@ public class OrthoCachedTiledMapRenderer implements TiledMapRenderer, Disposable
 	protected boolean cached;
 	protected int count;
 	protected boolean canCacheMoreN, canCacheMoreE, canCacheMoreW, canCacheMoreS;
-
-	/** Explicit mapping from MapLayer to SpriteCache cacheId. Built during buildCache()
-	 * and used consistently by both render() and render(int[]). */
-	protected final IdentityMap<MapLayer, Integer> layerToCacheId = new IdentityMap<>();
-
-	/** Counter for allocating sequential cacheIds during buildCache(). */
-	protected int nextCacheId;
 
 	/** Creates a renderer with a unit scale of 1 and cache size of 2000. */
 	public OrthoCachedTiledMapRenderer (TiledMap map) {
@@ -120,126 +115,86 @@ public class OrthoCachedTiledMapRenderer implements TiledMapRenderer, Disposable
 	@Override
 	public void render () {
 		if (!cached) {
-			buildCache();
+			cached = true;
+			count = 0;
+			spriteCache.clear();
+
+			final float extraWidth = viewBounds.width * overCache;
+			final float extraHeight = viewBounds.height * overCache;
+			cacheBounds.x = viewBounds.x - extraWidth;
+			cacheBounds.y = viewBounds.y - extraHeight;
+			cacheBounds.width = viewBounds.width + extraWidth * 2;
+			cacheBounds.height = viewBounds.height + extraHeight * 2;
+
+			for (MapLayer layer : map.getLayers()) {
+				spriteCache.beginCache();
+				if (layer instanceof TiledMapTileLayer) {
+					renderTileLayer((TiledMapTileLayer)layer);
+				} else if (layer instanceof TiledMapImageLayer) {
+					renderImageLayer((TiledMapImageLayer)layer);
+				}
+				spriteCache.endCache();
+			}
 		}
-		drawCacheAndObjects();
+
+		if (blending) {
+			Gdx.gl.glEnable(GL20.GL_BLEND);
+			Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA);
+		}
+		spriteCache.begin();
+		MapLayers mapLayers = map.getLayers();
+		for (int i = 0, j = mapLayers.getCount(); i < j; i++) {
+			MapLayer layer = mapLayers.get(i);
+			if (layer.isVisible()) {
+				spriteCache.draw(i);
+				renderObjects(layer);
+			}
+		}
+		spriteCache.end();
+		if (blending) Gdx.gl.glDisable(GL20.GL_BLEND);
 	}
 
 	@Override
 	public void render (int[] layers) {
 		if (!cached) {
-			buildCache();
-		}
-		drawCacheAndObjects(layers);
-	}
+			cached = true;
+			count = 0;
+			spriteCache.clear();
 
-	/** Builds the sprite cache for all layers.
-	 * Creates explicit mapping from MapLayer → cacheId, used consistently by both render() and render(int[]).
-	 * Every layer (including invisible and object layers) gets a cache slot for consistent ordering. */
-	private void buildCache () {
-		cached = true;
-		count = 0;
-		spriteCache.clear();
-		layerToCacheId.clear();
-		nextCacheId = 0;
+			final float extraWidth = viewBounds.width * overCache;
+			final float extraHeight = viewBounds.height * overCache;
+			cacheBounds.x = viewBounds.x - extraWidth;
+			cacheBounds.y = viewBounds.y - extraHeight;
+			cacheBounds.width = viewBounds.width + extraWidth * 2;
+			cacheBounds.height = viewBounds.height + extraHeight * 2;
 
-		final float extraWidth = viewBounds.width * overCache;
-		final float extraHeight = viewBounds.height * overCache;
-		cacheBounds.x = viewBounds.x - extraWidth;
-		cacheBounds.y = viewBounds.y - extraHeight;
-		cacheBounds.width = viewBounds.width + extraWidth * 2;
-		cacheBounds.height = viewBounds.height + extraHeight * 2;
-
-		TiledMapRendererHelper.visitLayersForCacheBuild(map, cacheBuildVisitor);
-	}
-
-	/** Visitor for cache building: begins/ends cache for EVERY layer and records explicit cacheId mapping.
-	 * Tile/image layers have content rendered, other layers create an empty cache slot.
-	 * Cache ids are allocated sequentially and stored in layerToCacheId map. */
-	private final TiledMapRendererHelper.LayerVisitor cacheBuildVisitor = new TiledMapRendererHelper.LayerVisitor() {
-		@Override
-		public void visitTileLayer (TiledMapTileLayer layer, int layerIndex) {
-			spriteCache.beginCache();
-			renderTileLayer(layer);
-			int cacheId = spriteCache.endCache();
-			layerToCacheId.put(layer, cacheId);
-			nextCacheId++;
+			for (MapLayer layer : map.getLayers()) {
+				spriteCache.beginCache();
+				if (layer instanceof TiledMapTileLayer) {
+					renderTileLayer((TiledMapTileLayer)layer);
+				} else if (layer instanceof TiledMapImageLayer) {
+					renderImageLayer((TiledMapImageLayer)layer);
+				}
+				spriteCache.endCache();
+			}
 		}
 
-		@Override
-		public void visitImageLayer (TiledMapImageLayer layer, int layerIndex) {
-			spriteCache.beginCache();
-			renderImageLayer(layer);
-			int cacheId = spriteCache.endCache();
-			layerToCacheId.put(layer, cacheId);
-			nextCacheId++;
-		}
-
-		@Override
-		public void visitObjectLayer (MapLayer layer, int layerIndex) {
-			spriteCache.beginCache();
-			int cacheId = spriteCache.endCache();
-			layerToCacheId.put(layer, cacheId);
-			nextCacheId++;
-		}
-	};
-
-	/** Draws the cached layers and renders objects for all visible layers.
-	 * Uses explicit layerToCacheId mapping instead of assuming cacheId == layerIndex. */
-	private void drawCacheAndObjects () {
 		if (blending) {
 			Gdx.gl.glEnable(GL20.GL_BLEND);
 			Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA);
 		}
 		spriteCache.begin();
-		TiledMapRendererHelper.visitLayersForCacheDraw(map, cacheDrawVisitor);
+		MapLayers mapLayers = map.getLayers();
+		for (int i : layers) {
+			MapLayer layer = mapLayers.get(i);
+			if (layer.isVisible()) {
+				spriteCache.draw(i);
+				renderObjects(layer);
+			}
+		}
 		spriteCache.end();
 		if (blending) Gdx.gl.glDisable(GL20.GL_BLEND);
 	}
-
-	/** Draws the cached layers and renders objects for specific visible layers.
-	 * Uses explicit layerToCacheId mapping instead of assuming cacheId == layerIndex. */
-	private void drawCacheAndObjects (int[] layers) {
-		if (blending) {
-			Gdx.gl.glEnable(GL20.GL_BLEND);
-			Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA);
-		}
-		spriteCache.begin();
-		TiledMapRendererHelper.visitLayersForCacheDraw(map, layers, cacheDrawVisitor);
-		spriteCache.end();
-		if (blending) Gdx.gl.glDisable(GL20.GL_BLEND);
-	}
-
-	/** Draws cached content for a layer using the explicit layerToCacheId mapping.
-	 * Safely handles layers not in the cache. */
-	private void drawCacheForLayer (MapLayer layer) {
-		Integer cacheId = layerToCacheId.get(layer);
-		if (cacheId != null) {
-			spriteCache.draw(cacheId);
-		}
-	}
-
-	/** Visitor for cache drawing: draws cached content via explicit layerToCacheId mapping.
-	 * Does NOT use layerIndex parameter - uses the layer object itself as key for cache lookup. */
-	private final TiledMapRendererHelper.LayerVisitor cacheDrawVisitor = new TiledMapRendererHelper.LayerVisitor() {
-		@Override
-		public void visitTileLayer (TiledMapTileLayer layer, int layerIndex) {
-			drawCacheForLayer(layer);
-			renderObjects(layer);
-		}
-
-		@Override
-		public void visitImageLayer (TiledMapImageLayer layer, int layerIndex) {
-			drawCacheForLayer(layer);
-			renderObjects(layer);
-		}
-
-		@Override
-		public void visitObjectLayer (MapLayer layer, int layerIndex) {
-			drawCacheForLayer(layer);
-			renderObjects(layer);
-		}
-	};
 
 	@Override
 	public void renderObjects (MapLayer layer) {
@@ -254,8 +209,9 @@ public class OrthoCachedTiledMapRenderer implements TiledMapRenderer, Disposable
 
 	@Override
 	public void renderTileLayer (TiledMapTileLayer layer) {
-		final Color batchColor = Color.WHITE;
-		final float color = TiledMapRendererHelper.getTileLayerColor(layer, batchColor);
+
+		final float color = Color.toFloatBits(layer.getCombinedTintColor().r, layer.getCombinedTintColor().g,
+			layer.getCombinedTintColor().b, layer.getOpacity() * layer.getCombinedTintColor().a);
 
 		final int layerWidth = layer.getWidth();
 		final int layerHeight = layer.getHeight();
@@ -264,6 +220,7 @@ public class OrthoCachedTiledMapRenderer implements TiledMapRenderer, Disposable
 		final float layerTileHeight = layer.getTileHeight() * unitScale;
 
 		final float layerOffsetX = layer.getRenderOffsetX() * unitScale - viewBounds.x * (layer.getParallaxX() - 1);
+		// offset in tiled is y down, so we flip it
 		final float layerOffsetY = -layer.getRenderOffsetY() * unitScale - viewBounds.y * (layer.getParallaxY() - 1);
 
 		final int col1 = Math.max(0, (int)((cacheBounds.x - layerOffsetX) / layerTileWidth));
@@ -296,14 +253,105 @@ public class OrthoCachedTiledMapRenderer implements TiledMapRenderer, Disposable
 				final TextureRegion region = tile.getTextureRegion();
 				final Texture texture = region.getTexture();
 
-				final float x = col * layerTileWidth + layerOffsetX;
-				final float y = row * layerTileHeight + layerOffsetY;
+				final float x1 = col * layerTileWidth + tile.getOffsetX() * unitScale + layerOffsetX;
+				final float y1 = row * layerTileHeight + tile.getOffsetY() * unitScale + layerOffsetY;
+				final float x2 = x1 + region.getRegionWidth() * unitScale;
+				final float y2 = y1 + region.getRegionHeight() * unitScale;
 
 				final float adjustX = 0.5f / texture.getWidth();
 				final float adjustY = 0.5f / texture.getHeight();
+				final float u1 = region.getU() + adjustX;
+				final float v1 = region.getV2() - adjustY;
+				final float u2 = region.getU2() - adjustX;
+				final float v2 = region.getV() + adjustY;
 
-				TiledMapRendererHelper.fillTileVertices(vertices, x, y, unitScale, tile, region, color, flipX, flipY, rotations,
-					adjustX, adjustY);
+				vertices[X1] = x1;
+				vertices[Y1] = y1;
+				vertices[C1] = color;
+				vertices[U1] = u1;
+				vertices[V1] = v1;
+
+				vertices[X2] = x1;
+				vertices[Y2] = y2;
+				vertices[C2] = color;
+				vertices[U2] = u1;
+				vertices[V2] = v2;
+
+				vertices[X3] = x2;
+				vertices[Y3] = y2;
+				vertices[C3] = color;
+				vertices[U3] = u2;
+				vertices[V3] = v2;
+
+				vertices[X4] = x2;
+				vertices[Y4] = y1;
+				vertices[C4] = color;
+				vertices[U4] = u2;
+				vertices[V4] = v1;
+
+				if (flipX) {
+					float temp = vertices[U1];
+					vertices[U1] = vertices[U3];
+					vertices[U3] = temp;
+					temp = vertices[U2];
+					vertices[U2] = vertices[U4];
+					vertices[U4] = temp;
+				}
+				if (flipY) {
+					float temp = vertices[V1];
+					vertices[V1] = vertices[V3];
+					vertices[V3] = temp;
+					temp = vertices[V2];
+					vertices[V2] = vertices[V4];
+					vertices[V4] = temp;
+				}
+				if (rotations != 0) {
+					switch (rotations) {
+					case Cell.ROTATE_90: {
+						float tempV = vertices[V1];
+						vertices[V1] = vertices[V2];
+						vertices[V2] = vertices[V3];
+						vertices[V3] = vertices[V4];
+						vertices[V4] = tempV;
+
+						float tempU = vertices[U1];
+						vertices[U1] = vertices[U2];
+						vertices[U2] = vertices[U3];
+						vertices[U3] = vertices[U4];
+						vertices[U4] = tempU;
+						break;
+					}
+					case Cell.ROTATE_180: {
+						float tempU = vertices[U1];
+						vertices[U1] = vertices[U3];
+						vertices[U3] = tempU;
+						tempU = vertices[U2];
+						vertices[U2] = vertices[U4];
+						vertices[U4] = tempU;
+						float tempV = vertices[V1];
+						vertices[V1] = vertices[V3];
+						vertices[V3] = tempV;
+						tempV = vertices[V2];
+						vertices[V2] = vertices[V4];
+						vertices[V4] = tempV;
+						break;
+					}
+					case Cell.ROTATE_270: {
+						float tempV = vertices[V1];
+						vertices[V1] = vertices[V4];
+						vertices[V4] = vertices[V3];
+						vertices[V3] = vertices[V2];
+						vertices[V2] = tempV;
+
+						float tempU = vertices[U1];
+						vertices[U1] = vertices[U4];
+						vertices[U4] = vertices[U3];
+						vertices[U3] = vertices[U2];
+						vertices[U2] = tempU;
+						break;
+					}
+					}
+				}
 				spriteCache.add(texture, vertices, 0, NUM_VERTICES);
 			}
 		}
@@ -313,12 +361,26 @@ public class OrthoCachedTiledMapRenderer implements TiledMapRenderer, Disposable
 
 	@Override
 	public void renderImageLayer (TiledMapImageLayer layer) {
-		final Color batchColor = Color.WHITE;
-		final float color = TiledMapRendererHelper.getImageLayerColor(layer, batchColor);
+
+		final Color combinedTint = layer.getCombinedTintColor();
+		// Check if layer supports transparency
+		boolean supportsTransparency = layer.supportsTransparency();
+
+		// If the Image Layer supports transparency we do not want to modify the combined tint during rendering
+		// and if the Image Layer does not support transparency, we want to multiply the combined tint values, by its alpha
+		float alphaMultiplier = supportsTransparency ? 1f : combinedTint.a;
+		// Only modify opacity by combinedTint.b if Image Layer supports transparency
+		float opacityMultiplier = supportsTransparency ? combinedTint.a : 1f;
+
+		// For image layer rendering multiply all by alpha
+		// except for opacity when image layer does not support transparency
+		final float color = Color.toFloatBits(combinedTint.r * alphaMultiplier, combinedTint.g * alphaMultiplier,
+			combinedTint.b * alphaMultiplier, layer.getOpacity() * opacityMultiplier);
 
 		final float[] vertices = this.vertices;
 
 		TextureRegion region = layer.getTextureRegion();
+
 		if (region == null) {
 			return;
 		}
@@ -332,35 +394,99 @@ public class OrthoCachedTiledMapRenderer implements TiledMapRenderer, Disposable
 
 		imageBounds.set(x1, y1, x2 - x1, y2 - y1);
 		if (!layer.isRepeatX() && !layer.isRepeatY()) {
-			TiledMapRendererHelper.fillImageVertices(vertices, x1, y1, x2, y2, region, color);
+
+			final float u1 = region.getU();
+			final float v1 = region.getV2();
+			final float u2 = region.getU2();
+			final float v2 = region.getV();
+
+			vertices[X1] = x1;
+			vertices[Y1] = y1;
+			vertices[C1] = color;
+			vertices[U1] = u1;
+			vertices[V1] = v1;
+
+			vertices[X2] = x1;
+			vertices[Y2] = y2;
+			vertices[C2] = color;
+			vertices[U2] = u1;
+			vertices[V2] = v2;
+
+			vertices[X3] = x2;
+			vertices[Y3] = y2;
+			vertices[C3] = color;
+			vertices[U3] = u2;
+			vertices[V3] = v2;
+
+			vertices[X4] = x2;
+			vertices[Y4] = y1;
+			vertices[C4] = color;
+			vertices[U4] = u2;
+			vertices[V4] = v1;
+
 			spriteCache.add(region.getTexture(), vertices, 0, NUM_VERTICES);
+
 		} else {
-			final float imageWidth = imageBounds.width;
-			final float imageHeight = imageBounds.height;
 
-			int[] repeatCounts = TiledMapRendererHelper.calculateRepeatCounts(
-				cacheBounds.width, cacheBounds.height, imageWidth, imageHeight,
-				layer.isRepeatX(), layer.isRepeatY());
-			int repeatX = repeatCounts[0];
-			int repeatY = repeatCounts[1];
+			// Determine number of times to repeat image across X and Y, + 4 for padding to avoid pop in/out
+			int repeatX = layer.isRepeatX() ? (int)Math.ceil((cacheBounds.width / imageBounds.width) + 4) : 0;
+			int repeatY = layer.isRepeatY() ? (int)Math.ceil((cacheBounds.height / imageBounds.height) + 4) : 0;
 
-			float[] repeatStart = TiledMapRendererHelper.calculateRepeatStart(
-				cacheBounds.x, cacheBounds.y, imageWidth, imageHeight);
-			float startX = repeatStart[0];
-			float startY = repeatStart[1];
+			// Calculate the offset of the first image to align with the camera
+			float startX = cacheBounds.x;
+			float startY = cacheBounds.y;
+			startX = startX - (startX % imageBounds.width);
+			startY = startY - (startY % imageBounds.height);
 
 			for (int i = 0; i <= repeatX; i++) {
 				for (int j = 0; j <= repeatY; j++) {
-					float[] coords = TiledMapRendererHelper.calculateRepeatedImageCoords(
-						x1, y1, x2, y2, imageWidth, imageHeight,
-						layer.isRepeatX(), layer.isRepeatY(),
-						startX, startY, i, j);
-					float rx1 = coords[0];
-					float ry1 = coords[1];
-					float rx2 = coords[2];
-					float ry2 = coords[3];
+					float rx1 = x1;
+					float ry1 = y1;
+					float rx2 = x2;
+					float ry2 = y2;
 
-					TiledMapRendererHelper.fillImageVertices(vertices, rx1, ry1, rx2, ry2, region, color);
+					// Use (i -2)/(j-2) to begin placing our repeating images outside the camera.
+					// In case the image is offset, we must negate this using + (x1% imageBounds.width)
+					// It's a way to get the remainder of how many images would fit between its starting position and 0
+					if (layer.isRepeatX()) {
+						rx1 = startX + ((i - 2) * imageBounds.width) + (x1 % imageBounds.width);
+						rx2 = rx1 + imageBounds.width;
+					}
+
+					if (layer.isRepeatY()) {
+						ry1 = startY + ((j - 2) * imageBounds.height) + (y1 % imageBounds.height);
+						ry2 = ry1 + imageBounds.height;
+					}
+
+					final float ru1 = region.getU();
+					final float rv1 = region.getV2();
+					final float ru2 = region.getU2();
+					final float rv2 = region.getV();
+
+					vertices[X1] = rx1;
+					vertices[Y1] = ry1;
+					vertices[C1] = color;
+					vertices[U1] = ru1;
+					vertices[V1] = rv1;
+
+					vertices[X2] = rx1;
+					vertices[Y2] = ry2;
+					vertices[C2] = color;
+					vertices[U2] = ru1;
+					vertices[V2] = rv2;
+
+					vertices[X3] = rx2;
+					vertices[Y3] = ry2;
+					vertices[C3] = color;
+					vertices[U3] = ru2;
+					vertices[V3] = rv2;
+
+					vertices[X4] = rx2;
+					vertices[Y4] = ry1;
+					vertices[C4] = color;
+					vertices[U4] = ru2;
+					vertices[V4] = rv1;
+
 					spriteCache.add(region.getTexture(), vertices, 0, NUM_VERTICES);
 				}
 			}
