@@ -54,7 +54,6 @@ import com.badlogic.gdx.backends.lwjgl3.audio.mock.MockAudio;
 import com.badlogic.gdx.math.GridPoint2;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.Clipboard;
-import com.badlogic.gdx.utils.GdxPreflightJvm;
 import com.badlogic.gdx.utils.GdxRuntimeException;
 import com.badlogic.gdx.utils.ObjectMap;
 import com.badlogic.gdx.utils.SharedLibraryLoader;
@@ -93,34 +92,6 @@ public class Lwjgl3Application implements Lwjgl3ApplicationBase {
 		}
 	}
 
-	static void runPreflightChecks (Lwjgl3ApplicationConfiguration config) {
-		GdxPreflightJvm checker = GdxPreflightJvm.checker("LWJGL3")
-			.requireJavaVersion(8)
-			.requireSystemProperty("java.home")
-			.requireReadableDirectory("user.dir", "工作目录");
-
-		if (config.preferencesDirectory != null && !config.preferencesDirectory.isEmpty()) {
-			checker.requireWritableDirectory(config.preferencesDirectory, "preferences 目录");
-		}
-		if (config.windowIconPaths != null) {
-			for (String path : config.windowIconPaths) {
-				checker.requireFileExists(path, "窗口图标");
-			}
-		}
-		checker
-			.requirePositive(config.windowWidth, "windowWidth", "设置正的窗口宽度")
-			.requirePositive(config.windowHeight, "windowHeight", "设置正的窗口高度")
-			.requireNonNegative(config.idleFPS, "idleFPS", "使用 >=0 的 idleFPS 值，0 表示空闲时不主动休眠")
-			.requireNonNegative(config.foregroundFPS, "foregroundFPS", "使用 >=0 的 foregroundFPS 值，0 表示不限制")
-			.requirePositive(config.audioDeviceBufferSize, "audioDeviceBufferSize", "使用 >=1 的缓冲区大小")
-			.requirePositive(config.audioDeviceBufferCount, "audioDeviceBufferCount", "使用 >=1 的缓冲区数量")
-			.requirePositive(config.audioDeviceSimultaneousSources, "audioDeviceSimultaneousSources", "使用 >=1 的同时播放源数")
-			.requireNativeLibrary("lwjgl3")
-			.requireNativeLibrary("lwjgl3-glfw")
-			.requireNativeLibrary("lwjgl3-opengl")
-			.run();
-	}
-
 	static void loadANGLE () {
 		try {
 			Class angleLoader = Class.forName("com.badlogic.gdx.backends.lwjgl3.angle.ANGLELoader");
@@ -150,7 +121,6 @@ public class Lwjgl3Application implements Lwjgl3ApplicationBase {
 	}
 
 	public Lwjgl3Application (ApplicationListener listener, Lwjgl3ApplicationConfiguration config) {
-		runPreflightChecks(config);
 		if (config.glEmulation == Lwjgl3ApplicationConfiguration.GLEmulation.ANGLE_GLES20) loadANGLE();
 		initializeGlfw();
 		setApplicationLogger(new Lwjgl3ApplicationLogger());

@@ -24,6 +24,7 @@ import javax.swing.SwingUtilities;
 
 import com.badlogic.gdx.backends.lwjgl.LwjglCanvas;
 import com.badlogic.gdx.tests.UITest;
+import com.badlogic.gdx.tests.utils.TestLaunchConfig;
 
 public class LwjglCanvasTest extends JFrame {
 	LwjglCanvas canvas;
@@ -38,7 +39,7 @@ public class LwjglCanvasTest extends JFrame {
 
 		pack();
 		setVisible(true);
-		setSize(800, 480);
+		setSize(800, TestLaunchConfig.Lwjgl2.WINDOW_HEIGHT);
 	}
 
 	public static void main (String[] args) {

@@ -22,6 +22,7 @@ import com.badlogic.gdx.backends.android.AndroidApplication;
 import com.badlogic.gdx.backends.android.AndroidApplicationConfiguration;
 import com.badlogic.gdx.tests.utils.GdxTest;
 import com.badlogic.gdx.tests.utils.GdxTests;
+import com.badlogic.gdx.tests.utils.TestLaunchConfig;
 
 public class GdxTestActivity extends AndroidApplication {
 
@@ -35,10 +36,11 @@ public class GdxTestActivity extends AndroidApplication {
 
 		// and run the application...
 		AndroidApplicationConfiguration config = new AndroidApplicationConfiguration();
-		config.useImmersiveMode = true;
-		config.useRotationVectorSensor = true;
-		config.useGyroscope = true;
-		config.renderUnderCutout = true;
+		config.useImmersiveMode = TestLaunchConfig.Android.USE_IMMERSIVE_MODE;
+		config.useRotationVectorSensor = TestLaunchConfig.Android.USE_ROTATION_VECTOR_SENSOR;
+		config.useGyroscope = TestLaunchConfig.Android.USE_GYROSCOPE;
+		config.renderUnderCutout = TestLaunchConfig.Android.RENDER_UNDER_CUTOUT;
+		// Android title is set via AndroidManifest.xml, not through Java config
 		initialize(test, config);
 	}
 }

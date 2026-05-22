@@ -32,8 +32,6 @@ import com.badlogic.gdx.backends.gwt.preloader.Preloader.PreloaderCallback;
 import com.badlogic.gdx.backends.gwt.preloader.Preloader.PreloaderState;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.Clipboard;
-import com.badlogic.gdx.utils.GdxPreflight;
-import com.badlogic.gdx.utils.GdxRuntimeException;
 import com.badlogic.gdx.utils.ObjectMap;
 import com.badlogic.gdx.utils.TimeUtils;
 import com.google.gwt.animation.client.AnimationScheduler;
@@ -113,7 +111,6 @@ public abstract class GwtApplication implements EntryPoint, Application {
 		GwtApplication.agentInfo = computeAgentInfo();
 		this.listener = createApplicationListener();
 		this.config = getConfig();
-		runPreflightChecks(config);
 		setApplicationLogger(new GwtApplicationLogger(this.config.log));
 
 		if (config.rootPanel != null) {
@@ -199,40 +196,6 @@ public abstract class GwtApplication implements EntryPoint, Application {
 	public Widget getNoWebGLSupportWidget () {
 		return new Label("Sorry, your browser doesn't seem to support WebGL");
 	}
-
-	static void runPreflightChecks (GwtApplicationConfiguration config) {
-		GdxPreflight checker = new GdxPreflight("GWT") {
-			@Override
-			protected boolean isSkipped (String tag) {
-				if (super.isSkipped(tag)) return true;
-				return isGwtSkipRequested();
-			}
-
-			@Override
-			protected void appendSkipHint (StringBuilder sb) {
-				sb.append("如确认环境已就绪，可在 URL 追加 ?gdxSkipPreflight=1 或在 HTML 中设置 window.__gdxSkipPreflight=true 跳过检查。");
-			}
-		};
-		checker
-			.require(config != null, "GwtApplicationConfiguration 不为 null", "实现 getConfig() 返回有效的配置实例")
-			.require(!config.isFixedSizeApplication() || config.width > 0 && config.height > 0,
-				"固定尺寸应用 width/height 必须为正",
-				"使用 new GwtApplicationConfiguration(width, height) 或在配置中设置正的宽高")
-			.requireNonNegative(config.padHorizontal, "padHorizontal", "使用 >=0 的值")
-			.requireNonNegative(config.padVertical, "padVertical", "使用 >=0 的值")
-			.require(!config.useGL30 || !config.antialiasing,
-				"启用 useGL30 (WebGL2) 时不能同时启用 antialiasing",
-				"关闭 antialiasing 或禁用 useGL30")
-			.run();
-	}
-
-	/** Checks the GWT-specific skip signals: URL parameter {@code ?gdxSkipPreflight=1} or
-	 * the JavaScript global {@code window.__gdxSkipPreflight}. */
-	private static native boolean isGwtSkipRequested () /*-{
-		if ($wnd && $wnd.__gdxSkipPreflight) return true;
-		var href = $wnd && $wnd.location ? $wnd.location.href : "";
-		return href.indexOf("gdxSkipPreflight=1") >= 0 || href.indexOf("gdxSkipPreflight=true") >= 0;
-	}-*/;
 
 	void setupLoop () {
 		Gdx.app = this;
