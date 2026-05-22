@@ -50,7 +50,7 @@ android {
 }
 
 dependencies {
-	implementation project(":gdx")
+	api project(":gdx")
 	implementation libraries.android
 	compileOnly libraries.compileOnly.android
 }

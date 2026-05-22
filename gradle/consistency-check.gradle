@@ -1,0 +1,550 @@
+/*******************************************************************************
+ * Copyright 2011 See AUTHORS file.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ ******************************************************************************/
+
+apply from: "gradle/publish-manifest.gradle"
+
+ext.checkReleaseConsistency = {
+    def errors = []
+    def warnings = []
+    def rootDir = rootProject.projectDir
+
+    // ── 1. Version consistency: gradle.properties vs Version.java ──────────
+    def props = new Properties()
+    props.load(new FileInputStream(new File(rootDir, "gradle.properties")))
+    def propsVersion = props.getProperty('version')
+    def versionJavaFile = new File(rootDir, "gdx/src/com/badlogic/gdx/Version.java")
+    def versionJavaText = versionJavaFile.getText('UTF-8')
+    def versionJavaMatcher = (versionJavaText =~ /VERSION\s*=\s*"([^"]+)"/)
+    if (!versionJavaMatcher.find()) {
+        errors << "[VERSION] Cannot parse VERSION constant from Version.java"
+    } else {
+        def versionJava = versionJavaMatcher.group(1)
+        if (versionJava != propsVersion) {
+            errors << "[VERSION] Mismatch: gradle.properties=${propsVersion}, Version.java=${versionJava}"
+        } else {
+            println "[PASS] Version.java VERSION (${versionJava}) matches gradle.properties"
+        }
+    }
+
+    // ── 2. CHANGES file top entry ──────────────────────────────────────────
+    def changesFile = new File(rootDir, "CHANGES")
+    if (changesFile.exists()) {
+        def firstLine = changesFile.readLines()[0].trim()
+        def expectedHeader = "[${propsVersion}]"
+        if (firstLine != expectedHeader) {
+            warnings << "[CHANGES] Top entry is '${firstLine}', expected '${expectedHeader}'"
+        } else {
+            println "[PASS] CHANGES top entry matches ${propsVersion}"
+        }
+    }
+
+    // ── 3. Publish manifest integrity (single source of truth) ────────────
+    def manifest = getAllPublishModules()
+    def artifactModules = getPublishArtifactModules()
+    println "[PASS] publish-manifest.gradle contains ${manifest.size()} entries (${artifactModules.size()} publishable artifacts)"
+
+    // 3a. Check that all project paths in the manifest exist in settings.gradle
+    def settingsFile = new File(rootDir, "settings.gradle")
+    def settingsText = settingsFile.getText('UTF-8')
+
+    manifest.each { entry ->
+        def path = entry.projectPath
+        def settingsPath = entry.containsKey('settingsPath') ? entry.settingsPath : path
+
+        def foundInSettings = false
+        if (settingsText =~ /include\s*[\(]?\s*"${settingsPath}"/) foundInSettings = true
+        // Also check parent path for sub-modules (e.g., :extensions:gdx-box2d-parent:gdx-box2d is included via :extensions:gdx-box2d)
+        if (!foundInSettings && settingsPath.contains(':') && settingsPath.lastIndexOf(':') > 0) {
+            def parentSettingsPath = settingsPath.substring(0, settingsPath.lastIndexOf(':'))
+            if (settingsText =~ /include\s*[\(]?\s*"${parentSettingsPath}"/) foundInSettings = true
+        }
+
+        if (!foundInSettings) {
+            errors << "[MANIFEST] ${entry.projectPath} (artifactId=${entry.artifactId}, settingsPath=${settingsPath}) is in publish-manifest but not found in settings.gradle"
+        }
+    }
+
+    // 3b. Check that every manifest entry's artifactId matches the project name
+    manifest.each { entry ->
+        try {
+            def proj = project.findProject(entry.projectPath)
+            if (proj != null) {
+                if (proj.name != entry.artifactId) {
+                    errors << "[ARTIFACT-ID] ${entry.projectPath}: project name is '${proj.name}' but manifest artifactId is '${entry.artifactId}'"
+                }
+            }
+        } catch (Exception e) {}
+    }
+
+    // 3c. Check for non-publish modules that have skip reasons documented
+    manifest.each { entry ->
+        if (!entry.publish && !entry.containsKey('reason')) {
+            errors << "[MANIFEST] ${entry.projectPath} (publish=false) is missing a 'reason' field in the manifest"
+        }
+    }
+
+    // 3d. Check that nonPublishModules list covers all test/non-release modules
+    nonPublishModules.each { entry ->
+        def foundInManifest = manifest.find { it.projectPath == entry.projectPath }
+        // If it's in the manifest but marked non-publish, skip the check
+        if (foundInManifest && !foundInManifest.publish) return
+        // If it's in the manifest as publishable, that's an error
+        if (foundInManifest && foundInManifest.publish) {
+            errors << "[MANIFEST] ${entry.projectPath} is in publish-manifest as publish=true but also in nonPublishModules (reason: ${entry.reason})"
+        }
+        // Otherwise it's correctly excluded — verify it exists in settings
+        def inSettings = settingsText =~ /include\s*[\(]?\s*"${entry.projectPath}"/
+        if (!inSettings) {
+            warnings << "[NON-PUBLISH] ${entry.projectPath} is in nonPublishModules but not found in settings.gradle (may be stale)"
+        }
+    }
+
+    // ── 4. Backend modules: gdx dependency must be api scope ───────────────
+    def backendModules = [
+        ":backends:gdx-backend-android",
+        ":backends:gdx-backend-headless",
+        ":backends:gdx-backend-lwjgl",
+        ":backends:gdx-backend-lwjgl3",
+        ":backends:gdx-backend-robovm",
+        ":backends:gdx-backend-robovm-metalangle",
+        ":backends:gdx-backend-gwt"
+    ]
+
+    backendModules.each { projPath ->
+        def buildFilePath = projPath.replaceFirst(":", "").replace(":", "/") + "/build.gradle"
+        def buildFile = new File(rootDir, buildFilePath)
+        if (!buildFile.exists()) {
+            // Fallback: try the original settingsPath for renamed projects
+            def settingsEntry = manifest.find { it.projectPath == projPath }
+            if (settingsEntry != null && settingsEntry.containsKey('settingsPath')) {
+                buildFilePath = settingsEntry.settingsPath.replaceFirst(":", "").replace(":", "/") + "/build.gradle"
+                buildFile = new File(rootDir, buildFilePath)
+            }
+        }
+        if (!buildFile.exists()) {
+            warnings << "[BACKEND] build.gradle not found for ${projPath}"
+            return
+        }
+        def text = buildFile.getText('UTF-8')
+
+        def gdxDepImpl = (text =~ /(implementation|compileOnly)\s+project\(":gdx"\)/)
+        if (gdxDepImpl.find()) {
+            def scope = gdxDepImpl.group(1)
+            if (projPath == ":backends:gdx-backend-android") {
+                errors << "[BACKEND-SCOPE] ${projPath} uses '${scope}' for project(\":gdx\") — must be 'api' to match other backends"
+            } else {
+                warnings << "[BACKEND-SCOPE] ${projPath} uses '${scope}' for project(\":gdx\") — parent backends/build.gradle sets 'api'"
+            }
+        }
+    }
+
+    // ── 5. Extension modules: gdx dependency scope check ───────────────────
+    def extModules = [
+        ":extensions:gdx-bullet",
+        ":extensions:gdx-freetype",
+        ":extensions:gdx-tools",
+        ":extensions:gdx-box2d-parent:gdx-box2d",
+        ":extensions:gdx-box2d-parent:gdx-box2d-gwt"
+    ]
+
+    extModules.each { projPath ->
+        def buildFilePath = projPath.replaceFirst(":", "").replace(":", "/") + "/build.gradle"
+        def buildFile = new File(rootDir, buildFilePath)
+        if (!buildFile.exists()) {
+            def settingsEntry = manifest.find { it.projectPath == projPath }
+            if (settingsEntry != null && settingsEntry.containsKey('settingsPath')) {
+                buildFilePath = settingsEntry.settingsPath.replaceFirst(":", "").replace(":", "/") + "/build.gradle"
+                buildFile = new File(rootDir, buildFilePath)
+            }
+        }
+        if (!buildFile.exists()) return
+        def text = buildFile.getText('UTF-8')
+        def nonApiGdx = (text =~ /(implementation|compileOnly)\s+project\(":gdx"\)/)
+        if (nonApiGdx.find()) {
+            warnings << "[EXT-SCOPE] ${projPath} uses '${nonApiGdx.group(1)}' for project(\":gdx\") — consider 'api' if gdx types are exposed"
+        }
+    }
+
+    // ── 6. No stale/legacy versions in dependencies.gradle ─────────────────
+    def depsFile = new File(rootDir, "gradle/dependencies.gradle")
+    def depsText = depsFile.getText('UTF-8')
+
+    // 6a. Check that versions.javaparser is defined and is used somewhere
+    def javaparserVerMatch = (depsText =~ /versions\.javaparser\s*=\s*"([^"]+)"/)
+    if (javaparserVerMatch.find()) {
+        def jpVer = javaparserVerMatch.group(1)
+        def allGradleFiles = []
+        rootDir.eachDirRecurse { dir ->
+            dir.eachFileMatch(~/.*\.gradle$/) { f -> allGradleFiles << f }
+        }
+        def jpUsed = false
+        allGradleFiles.each { f ->
+            if (f.text =~ /\$\{versions\.javaparser\}/) {
+                jpUsed = true
+            }
+        }
+        if (!jpUsed) {
+            errors << "[DEPS] versions.javaparser=\"${jpVer}\" is declared but never used via \${versions.javaparser}"
+        }
+    }
+
+    // 6b. Check for unused version keys
+    def versionKeys = []
+    def verKeyMatcher = (depsText =~ /versions\.(\w+)\s*=/)
+    while (verKeyMatcher.find()) {
+        versionKeys << verKeyMatcher.group(1)
+    }
+
+    def knownUsed = ["java", "robovm", "gwt", "gwtPlugin", "jsinteropAnnotations", "gretty",
+                     "lwjgl", "lwjgl3", "jlayer", "jorbis", "junit", "androidPlugin",
+                     "androidCompileSdk", "androidTargetSdk", "androidMinSdk",
+                     "androidxFragment", "androidxCore", "javaparser", "spotless"]
+
+    versionKeys.each { key ->
+        if (!knownUsed.contains(key)) {
+            def keyUsed = false
+            def allGradleFiles = []
+            rootDir.eachDirRecurse { dir ->
+                dir.eachFileMatch(~/.*\.gradle$/) { f -> allGradleFiles << f }
+            }
+            allGradleFiles.each { f ->
+                if (f.text =~ /versions\.${key}/) keyUsed = true
+            }
+            if (!keyUsed) {
+                errors << "[DEPS] versions.${key} is declared but never referenced"
+            }
+        }
+    }
+
+    // 6c. Check for hardcoded versions that should use versions.*
+    def robovmMetalangleBuild = new File(rootDir, "backends/gdx-backend-robovm-metalangle/build.gradle")
+    if (robovmMetalangleBuild.exists()) {
+        def rmbText = robovmMetalangleBuild.getText('UTF-8')
+        def hardcodedJp = (rmbText =~ /javaparser-core:([\d.]+)/)
+        if (hardcodedJp.find()) {
+            def hardcodedVer = hardcodedJp.group(1)
+            def depsJpVer = versions.javaparser ?: ""
+            if (hardcodedVer != depsJpVer) {
+                errors << "[DEPS] backends/gdx-backend-robovm-metalangle hardcodes javaparser-core:${hardcodedVer} but versions.javaparser=${depsJpVer} — use \${versions.javaparser}"
+            }
+        }
+    }
+
+    // ── 7. groupId consistency ─────────────────────────────────────────────
+    def expectedGroup = "com.badlogicgames.gdx"
+    artifactModules.each { entry ->
+        try {
+            def proj = project.findProject(entry.projectPath)
+            if (proj != null && proj.group != expectedGroup) {
+                errors << "[GROUP] ${entry.projectPath} group is '${proj.group}', expected '${expectedGroup}'"
+            }
+        } catch (Exception e) {}
+    }
+
+    // ── 8. Test/example files: no stale libgdx version URLs ────────────────
+    def testFiles = []
+    rootDir.eachDirRecurse { dir ->
+        dir.eachFileMatch(~/.*\.(java|kt|xml|html|md)$/) { f ->
+            if (f.path.contains("/test/") || f.path.contains("/tests/")) {
+                testFiles << f
+            }
+        }
+    }
+
+    testFiles.each { f ->
+        try {
+            def text = f.getText('UTF-8')
+            def oldVerMatch = (text =~ /libgdx\/archive\/refs\/tags\/(\d+\.\d+\.\d+)\.zip/)
+            if (oldVerMatch.find()) {
+                def oldVer = oldVerMatch.group(1)
+                if (oldVer != propsVersion) {
+                    // Check if the file uses a dynamically-resolved version instead of hardcoding
+                    if (!(text =~ /@VERSION@/ || text =~ /Version\.VERSION/ || text =~ /getProperty\(.version.\)/ || text =~ /getGdxVersion\s*\(/)) {
+                        warnings << "[TEST-URL] ${f.absolutePath.replace(rootDir.absolutePath, '.')}: references hardcoded tag ${oldVer}, should derive from gradle.properties (current: ${propsVersion})"
+                    }
+                }
+            }
+        } catch (Exception e) {
+            // Skip unreadable files
+        }
+    }
+
+    // ── 9. Generated POM validation (artifact, deps, scope, platform) ────
+    def pomErrors = []
+    def pomWarnings = []
+
+    artifactModules.each { entry ->
+        try {
+            def proj = project.findProject(entry.projectPath)
+            if (proj == null) {
+                pomErrors << "[POM] Cannot find project ${entry.projectPath}"
+                return
+            }
+
+            // --- mavenJava POM ---
+            def javaPomTask = proj.tasks.findByName("generatePomFileForMavenJavaPublication")
+            if (javaPomTask == null) {
+                pomErrors << "[POM] ${entry.projectPath}: no generatePomFileForMavenJavaPublication task"
+            } else {
+                def javaPomFile = new File(proj.buildDir, "publications/mavenJava/pom-default.xml")
+                if (!javaPomFile.exists()) {
+                    // Try alternate location
+                    javaPomFile = new File(proj.buildDir, "tmp/jar/pom.xml")
+                }
+                if (!javaPomFile.exists()) {
+                    // Try Gradle default publication pom path
+                    def pub = proj.extensions.findByType(org.gradle.api.publish.PublishingExtension)
+                    if (pub != null) {
+                        pub.publications.each { pubName, pubObj ->
+                            def pomFile = new File(proj.buildDir, "publications/${pubName}/pom-default.xml")
+                            if (pomFile.exists()) javaPomFile = pomFile
+                        }
+                    }
+                }
+                if (!javaPomFile.exists()) {
+                    pomWarnings << "[POM] ${entry.projectPath}: cannot locate generated POM file (expected at publications/mavenJava/pom-default.xml)"
+                } else {
+                    def pom = new XmlSlurper().parse(javaPomFile)
+
+                    // 9a. artifactId check
+                    def actualArtifactId = pom.artifactId.text()
+                    if (actualArtifactId != entry.artifactId) {
+                        pomErrors << "[POM] ${entry.projectPath}: POM artifactId is '${actualArtifactId}', manifest expects '${entry.artifactId}'"
+                    }
+
+                    // 9b. groupId check
+                    def actualGroupId = pom.groupId.text()
+                    if (actualGroupId != expectedGroup) {
+                        pomErrors << "[POM] ${entry.projectPath}: POM groupId is '${actualGroupId}', expected '${expectedGroup}'"
+                    }
+
+                    // 9c. version check (account for SNAPSHOT suffix when -PRELEASE not set)
+                    def actualVersion = pom.version.text()
+                    def expectedVersion = project.hasProperty('RELEASE') ? propsVersion : (propsVersion + '-SNAPSHOT')
+                    if (actualVersion != expectedVersion) {
+                        pomErrors << "[POM] ${entry.projectPath}: POM version is '${actualVersion}', expected '${expectedVersion}'"
+                    }
+
+                    // 9d. expectedDeps check
+                    if (entry.containsKey('expectedDeps') && entry.expectedDeps) {
+                        entry.expectedDeps.each { expDep ->
+                            def expGroupId = expDep[0]
+                            def expArtifactId = expDep[1]
+                            def expScope = expDep.size() > 2 ? expDep[2] : null
+                            def found = false
+                            def wrongScope = null
+                            pom.dependencies.dependency.each { dep ->
+                                def depGroup = dep.groupId.text()
+                                def depArtifact = dep.artifactId.text()
+                                def depScope = dep.scope.text() ?: "compile"
+                                if (depGroup == expGroupId && depArtifact == expArtifactId) {
+                                    if (expScope == null || depScope == expScope) {
+                                        found = true
+                                    } else {
+                                        wrongScope = depScope
+                                    }
+                                }
+                            }
+                            if (!found) {
+                                if (wrongScope != null) {
+                                    pomErrors << "[POM] ${entry.projectPath}: dependency ${expGroupId}:${expArtifactId} has scope '${wrongScope}', expected '${expScope}'"
+                                } else {
+                                    pomErrors << "[POM] ${entry.projectPath}: dependency ${expGroupId}:${expArtifactId} not found in POM (expected scope: ${expScope ?: 'any'})"
+                                }
+                            }
+                        }
+                    }
+
+                    // 9e. forbidDeps check
+                    if (entry.containsKey('forbidDeps') && entry.forbidDeps) {
+                        entry.forbidDeps.each { forbidDep ->
+                            def fGroupId = forbidDep[0]
+                            def fArtifactId = forbidDep[1]
+                            def fScope = forbidDep.size() > 2 ? forbidDep[2] : null
+                            pom.dependencies.dependency.each { dep ->
+                                def depGroup = dep.groupId.text()
+                                def depArtifact = dep.artifactId.text()
+                                def depScope = dep.scope.text() ?: "compile"
+                                if (depGroup == fGroupId && depArtifact == fArtifactId && (fScope == null || depScope == fScope)) {
+                                    pomErrors << "[POM] ${entry.projectPath}: forbidden dependency ${fGroupId}:${fArtifactId}:${fScope ?: 'any'} found in POM"
+                                }
+                            }
+                        }
+                    }
+
+                    // 9f. packaging check
+                    def expectedPackaging = entry.containsKey('packaging') ? entry.packaging : "jar"
+                    def actualPackaging = pom.packaging.text() ?: "jar"
+                    if (actualPackaging != expectedPackaging) {
+                        pomErrors << "[POM] ${entry.projectPath}: POM packaging is '${actualPackaging}', expected '${expectedPackaging}'"
+                    }
+
+                    println "[PASS] POM validated for ${entry.artifactId} (${actualPackaging})"
+                }
+            }
+
+            // --- mavenPlatform POM (native artifacts) ---
+            if (entry.containsKey('hasPlatform') && entry.hasPlatform) {
+                def platformPomTask = proj.tasks.findByName("generatePomFileForMavenPlatformPublication")
+                if (platformPomTask == null) {
+                    pomErrors << "[POM] ${entry.projectPath}: manifest hasPlatform=true but no generatePomFileForMavenPlatformPublication task"
+                } else {
+                    def platformPomFile = new File(proj.buildDir, "publications/mavenPlatform/pom-default.xml")
+                    if (!platformPomFile.exists()) {
+                        pomWarnings << "[POM] ${entry.projectPath}: platform POM not found at publications/mavenPlatform/pom-default.xml"
+                    } else {
+                        def platformPom = new XmlSlurper().parse(platformPomFile)
+                        def platformArtifactId = platformPom.artifactId.text()
+                        def expectedPlatformId = entry.artifactId + "-platform"
+                        if (platformArtifactId != expectedPlatformId) {
+                            pomErrors << "[POM] ${entry.projectPath}: platform POM artifactId is '${platformArtifactId}', expected '${expectedPlatformId}'"
+                        } else {
+                            println "[PASS] Platform POM validated for ${expectedPlatformId}"
+                        }
+                    }
+                }
+            }
+        } catch (Exception e) {
+            pomErrors << "[POM] ${entry.projectPath}: validation error — ${e.message}"
+        }
+    }
+
+    if (pomWarnings) {
+        warnings.addAll(pomWarnings)
+    }
+    if (pomErrors) {
+        errors.addAll(pomErrors)
+    }
+
+    // ── 10. Documentation / README / wiki / demo version scan ────────────
+    def docFiles = []
+    rootDir.eachFileRecurse { f ->
+        if (f.isFile()) {
+            def name = f.name.toLowerCase()
+            // Scan markdown, asciidoc, confluence, and HTML doc files
+            if (name.endsWith(".md") || name.endsWith(".adoc") || name.endsWith(".asciidoc") ||
+                name.endsWith(".rst") || name == "readme" || name.endsWith(".wiki") ||
+                name.endsWith(".confluence") || (name.endsWith(".html") && f.path.contains("docs"))) {
+                // Skip build/ and .git/ directories
+                if (!f.path.contains("/build/") && !f.path.contains("/.git/")) {
+                    docFiles << f
+                }
+            }
+        }
+    }
+
+    // Also scan any file that might contain dependency snippets (pom.xml, build.gradle examples)
+    rootDir.eachFileRecurse { f ->
+        if (f.isFile() && !f.path.contains("/build/") && !f.path.contains("/.git/")) {
+            def name = f.name.toLowerCase()
+            if (name == "pom.xml" || name.endsWith(".gradle.kts")) {
+                docFiles << f
+            }
+        }
+    }
+
+    docFiles.each { f ->
+        try {
+            def text = f.getText('UTF-8')
+            // 10a. Scan for com.badlogicgames.gdx:* version references
+            def depMatcher = (text =~ /com\.badlogicgames\.gdx:([a-zA-Z0-9_-]+):([0-9]+\.[0-9]+\.[0-9]+[^"'\s)]*)/)
+            while (depMatcher.find()) {
+                def depArtifact = depMatcher.group(1)
+                def depVersion = depMatcher.group(2)
+                if (depVersion != propsVersion) {
+                    def relativePath = f.absolutePath.replace(rootDir.absolutePath, '.')
+                    // Check if it's the main gdx artifact or a known sub-artifact
+                    warnings << "[DOC-VER] ${relativePath}: dependency com.badlogicgames.gdx:${depArtifact}:${depVersion} references version ${depVersion}, which differs from current project version ${propsVersion}"
+                }
+            }
+
+            // 10b. Scan for hardcoded version numbers in version= or version: patterns
+            def versionPattern = (text =~ /version[\s]*[=:][\s]*["']?([0-9]+\.[0-9]+\.[0-9]+[^"'\s)]*)["']?/)
+            while (versionPattern.find()) {
+                def foundVersion = versionPattern.group(1)
+                if (foundVersion != propsVersion) {
+                    // Skip URLs and non-libGDX versions by checking context
+                    def matchStart = versionPattern.start()
+                    def context = text.substring(Math.max(0, matchStart - 80), Math.min(text.length(), matchStart + 80))
+                    if (context =~ /libgdx|badlogic|gdx-/) {
+                        def relativePath = f.absolutePath.replace(rootDir.absolutePath, '.')
+                        warnings << "[DOC-VER] ${relativePath}: possible stale libGDX version ${foundVersion} (context: ${context.trim()})"
+                    }
+                }
+            }
+        } catch (Exception e) {
+            // Skip unreadable files
+        }
+    }
+
+    // ── Report ─────────────────────────────────────────────────────────────
+    println ""
+    println "═══════════════════════════════════════════"
+    println " Release Consistency Check Report"
+    println "═══════════════════════════════════════════"
+    println "  Project version : ${propsVersion}"
+    println "  Group ID        : ${expectedGroup}"
+    println "  Manifest entries: ${manifest.size()} (${artifactModules.size()} publishable)"
+    println "───────────────────────────────────────────"
+
+    if (warnings) {
+        println ""
+        println "⚠️  WARNINGS (${warnings.size()}):"
+        warnings.each { w -> println "  ! ${w}" }
+    }
+
+    if (errors) {
+        println ""
+        println "❌ ERRORS (${errors.size()}):"
+        errors.each { e -> println "  X ${e}" }
+        println ""
+        println "Release consistency check FAILED with ${errors.size()} error(s)."
+        throw new GradleException("Release consistency check failed with ${errors.size()} error(s):\n" + errors.collect { "  - ${it}" }.join("\n"))
+    } else if (warnings) {
+        println ""
+        println "✅ Release consistency check PASSED with ${warnings.size()} warning(s)."
+    } else {
+        println ""
+        println "✅ Release consistency check PASSED — no issues found."
+    }
+}
+
+// Hold reference to the consistency task so we can add dependsOn from outside
+def consistencyTask = tasks.register('checkReleaseConsistency') {
+    description "Validate version, dependency scope, artifactId, and publish list consistency before release."
+    group "verification"
+    doLast {
+        checkReleaseConsistency()
+    }
+}
+
+// Depend on all POM-generation tasks so the POM files exist before we inspect them.
+// Use gradle.projectsEvaluated so that all subproject publications (registered in
+// afterEvaluate blocks in publish.gradle) are available.
+project.gradle.projectsEvaluated { g ->
+    g.rootProject.allprojects.each { p ->
+        p.tasks.each { t ->
+            if (t.name.startsWith("generatePomFileFor")) {
+                consistencyTask.configure { dependsOn(t) }
+            }
+        }
+    }
+}
+
+// Hook into publish: release check must pass before any publish task runs
+tasks.matching { it.name.startsWith("publish") && it.name != "checkReleaseConsistency" }.configureEach {
+    dependsOn tasks.named("checkReleaseConsistency")
+}

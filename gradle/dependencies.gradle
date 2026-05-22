@@ -27,7 +27,6 @@ versions.gwt = "2.11.0"
 versions.gwtPlugin = "1.1.29"
 versions.jsinteropAnnotations = "2.0.2"
 versions.gretty = "3.1.0"
-versions.jglwf = "1.1"
 versions.lwjgl = "2.9.3"
 versions.lwjgl3 = "3.3.3"
 versions.jlayer = "1.0.1-gdx"
@@ -39,7 +38,7 @@ versions.androidTargetSdk = 36
 versions.androidMinSdk = 21
 versions.androidxFragment = "1.8.9"
 versions.androidxCore = "1.17.0"
-versions.javaparser = "2.3.0"
+versions.javaparser = "3.24.2"
 versions.spotless = "7.0.3"
 
 libraries.compileOnly = [:]

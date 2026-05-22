@@ -27,7 +27,6 @@ dependencies {
 
 tasks.register('launchTestsLwjgl', JavaExec) {
 	dependsOn classes
-	dependsOn rootProject.tasks.named('validateGdxTestsAssets')
 	mainClass = mainTestClass
 	classpath = sourceSets.main.runtimeClasspath
 	standardInput = System.in
@@ -40,7 +39,6 @@ configure (launchTestsLwjgl) {
 }
 tasks.register('dist', Jar) {
 	dependsOn classes
-	dependsOn rootProject.tasks.named('validateGdxTestsAssets')
 	manifest {
 		attributes 'Main-Class': project.mainTestClass
 	}

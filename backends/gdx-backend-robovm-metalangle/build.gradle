@@ -42,7 +42,7 @@ configurations { generator }
 
 dependencies {
 	api libraries.robovm
-	generatorImplementation 'com.github.javaparser:javaparser-core:3.24.2'
+	generatorImplementation "com.github.javaparser:javaparser-core:${versions.javaparser}"
 }
 
 tasks.register('generate', JavaExec) {

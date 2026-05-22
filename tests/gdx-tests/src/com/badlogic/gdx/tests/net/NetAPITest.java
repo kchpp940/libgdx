@@ -37,6 +37,8 @@ import com.badlogic.gdx.tests.utils.GdxTest;
 import com.badlogic.gdx.utils.Align;
 import com.badlogic.gdx.utils.ScreenUtils;
 
+import java.util.Properties;
+
 public class NetAPITest extends GdxTest implements HttpResponseListener {
 
 	SpriteBatch batch;
@@ -56,6 +58,16 @@ public class NetAPITest extends GdxTest implements HttpResponseListener {
 	HttpRequest httpRequest;
 
 	Object clickedButton;
+
+	private String getGdxVersion () {
+		try {
+			Properties props = new Properties();
+			props.load(Gdx.files.internal("com/badlogic/gdx/tests/version.properties").read());
+			return props.getProperty("version", "unknown");
+		} catch (Exception e) {
+			return "unknown";
+		}
+	}
 
 	public boolean needsGL20 () {
 		// just because the non pot, we could change the image instead...
@@ -109,7 +121,7 @@ public class NetAPITest extends GdxTest implements HttpResponseListener {
 					else if (clickedButton == btnDownloadText)
 						url = "https://www.apache.org/licenses/LICENSE-2.0.txt";
 					else if (clickedButton == btnDownloadLarge)
-						url = "https://github.com/libgdx/libgdx/archive/refs/tags/1.11.0.zip";
+						url = "https://github.com/libgdx/libgdx/archive/refs/tags/" + getGdxVersion() + ".zip";
 					else if (clickedButton == btnDownloadError)
 						url = "https://libgdx.com/doesnotexist";
 					else if (clickedButton == btnOpenUri) {

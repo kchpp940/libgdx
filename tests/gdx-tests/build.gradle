@@ -19,3 +19,15 @@ dependencies {
 	api project(":extensions:gdx-bullet")
 	api project(":extensions:gdx-freetype")
 }
+
+def props = new Properties()
+props.load(new FileInputStream(new File(rootProject.projectDir, "gradle.properties")))
+def gdxVersion = props.getProperty('version')
+
+processResources {
+	inputs.property "version", gdxVersion
+
+	filesMatching("**/version.properties") {
+		filter { line -> line.replace("@VERSION@", gdxVersion) }
+	}
+}

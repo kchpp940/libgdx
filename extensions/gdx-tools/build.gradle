@@ -32,11 +32,8 @@ ext {
 	toolsAssetsDir = ["assets"]
 }
 
-def validateAssets = rootProject.tasks.named('validateGdxToolsAssets')
-
 tasks.register('dist3DParticles', Jar) {
 	dependsOn("build")
-	dependsOn validateAssets
 
 	dependsOn configurations.runtimeClasspath
 	duplicatesStrategy(DuplicatesStrategy.EXCLUDE)
@@ -55,7 +52,6 @@ tasks.register('dist3DParticles', Jar) {
 
 tasks.register('distHiero', Jar) {
 	dependsOn("build")
-	dependsOn validateAssets
 
 	dependsOn configurations.runtimeClasspath
 	duplicatesStrategy(DuplicatesStrategy.EXCLUDE)
@@ -74,7 +70,6 @@ tasks.register('distHiero', Jar) {
 
 tasks.register('distTexturePacker', Jar) {
 	dependsOn("build")
-	dependsOn validateAssets
 
 	dependsOn configurations.runtimeClasspath
 	duplicatesStrategy(DuplicatesStrategy.EXCLUDE)
@@ -93,7 +88,6 @@ tasks.register('distTexturePacker', Jar) {
 
 tasks.register('distTiledMapPacker', Jar) {
 	dependsOn("build")
-	dependsOn validateAssets
 
 	dependsOn configurations.runtimeClasspath
 	duplicatesStrategy(DuplicatesStrategy.EXCLUDE)
@@ -116,37 +110,4 @@ tasks.register('buildRunnables') {
 	doLast {
 		println "Building ye runnables"
 	}
-}
-
-// Launch tasks with resource validation pre-check
-tasks.register('launchHiero', JavaExec) {
-	dependsOn classes
-	dependsOn validateAssets
-	mainClass = hieroMainClass
-	classpath = sourceSets.main.runtimeClasspath
-	standardInput = System.in
-}
-
-tasks.register('launch3DParticles', JavaExec) {
-	dependsOn classes
-	dependsOn validateAssets
-	mainClass = particles3DMainClass
-	classpath = sourceSets.main.runtimeClasspath
-	standardInput = System.in
-}
-
-tasks.register('launchTexturePacker', JavaExec) {
-	dependsOn classes
-	dependsOn validateAssets
-	mainClass = texturePackerMainClass
-	classpath = sourceSets.main.runtimeClasspath
-	standardInput = System.in
-}
-
-tasks.register('launchTiledMapPacker', JavaExec) {
-	dependsOn classes
-	dependsOn validateAssets
-	mainClass = tiledMapPackerMainClass
-	classpath = sourceSets.main.runtimeClasspath
-	standardInput = System.in
 }

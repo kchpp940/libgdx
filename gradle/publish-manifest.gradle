@@ -1,0 +1,91 @@
+/*******************************************************************************
+ * Copyright 2011 See AUTHORS file.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ ******************************************************************************/
+
+/**
+ * Explicit manifest of all modules that participate in the Maven release.
+ * This is the single source of truth used by both publish.gradle and
+ * consistency-check.gradle — no text scraping of settings.gradle or
+ * publish.gradle is needed.
+ *
+ * Each entry:
+ *   projectPath     — Gradle project path as defined in settings.gradle
+ *   artifactId      — Maven artifactId (must match project name after any .name renames)
+ *   publish         — true if this module produces a publishable artifact (jar/aar)
+ *   reason          — when publish=false, explains why (aggregator parent, test-only, etc.)
+ *   settingsPath    — (optional) original include path in settings.gradle if different from projectPath
+ *   expectedDeps    — (optional) list of [groupId, artifactId, scope] that MUST appear in the generated POM
+ *   forbidDeps      — (optional) list of [groupId, artifactId, scope] that MUST NOT appear (e.g. wrong scope)
+ *   hasPlatform     — (optional) true if the module also produces a "-platform" artifact for natives
+ *   packaging       — (optional) expected packaging, defaults to "jar"
+ */
+ext.publishManifest = [
+    [projectPath: ":gdx",                                          artifactId: "gdx",                         publish: true,
+     expectedDeps: []],
+    [projectPath: ":backends:gdx-backend-android",                 artifactId: "gdx-backend-android",         publish: true,
+     packaging: "aar",
+     expectedDeps: [["com.badlogicgames.gdx", "gdx", "compile"]]],
+    [projectPath: ":backends:gdx-backend-headless",                artifactId: "gdx-backend-headless",        publish: true,
+     expectedDeps: [["com.badlogicgames.gdx", "gdx", "compile"]]],
+    [projectPath: ":backends:gdx-backend-lwjgl",                   artifactId: "gdx-backend-lwjgl",           publish: true,
+     expectedDeps: [["com.badlogicgames.gdx", "gdx", "compile"]]],
+    [projectPath: ":backends:gdx-backend-lwjgl3",                  artifactId: "gdx-backend-lwjgl3",          publish: true,
+     expectedDeps: [["com.badlogicgames.gdx", "gdx", "compile"]]],
+    [projectPath: ":backends:gdx-backend-robovm",                  artifactId: "gdx-backend-robovm",          publish: true,
+     expectedDeps: [["com.badlogicgames.gdx", "gdx", "compile"]]],
+    [projectPath: ":backends:gdx-backend-robovm-metalangle",       artifactId: "gdx-backend-robovm-metalangle",publish: true,
+     expectedDeps: [["com.badlogicgames.gdx", "gdx", "compile"]], hasPlatform: true],
+    [projectPath: ":backends:gdx-backend-gwt",                    artifactId: "gdx-backend-gwt",             publish: true, settingsPath: ":backends:gdx-backends-gwt",
+     expectedDeps: [["com.badlogicgames.gdx", "gdx", "compile"]]],
+    [projectPath: ":extensions:gdx-box2d-parent",                  artifactId: "gdx-box2d-parent",            publish: false, reason: "Aggregator parent POM only; sub-modules publish the actual artifacts", settingsPath: ":extensions:gdx-box2d"],
+    [projectPath: ":extensions:gdx-box2d-parent:gdx-box2d",        artifactId: "gdx-box2d",                   publish: true, settingsPath: ":extensions:gdx-box2d:gdx-box2d",
+     expectedDeps: [["com.badlogicgames.gdx", "gdx", "compile"]], hasPlatform: true],
+    [projectPath: ":extensions:gdx-box2d-parent:gdx-box2d-gwt",    artifactId: "gdx-box2d-gwt",               publish: true, settingsPath: ":extensions:gdx-box2d:gdx-box2d-gwt",
+     expectedDeps: [["com.badlogicgames.gdx", "gdx", "compile"]]],
+    [projectPath: ":extensions:gdx-bullet",                        artifactId: "gdx-bullet",                  publish: true,
+     expectedDeps: [["com.badlogicgames.gdx", "gdx", "compile"]], hasPlatform: true],
+    [projectPath: ":extensions:gdx-freetype",                      artifactId: "gdx-freetype",                publish: true,
+     expectedDeps: [["com.badlogicgames.gdx", "gdx", "compile"]], hasPlatform: true],
+    [projectPath: ":extensions:gdx-lwjgl3-angle",                  artifactId: "gdx-lwjgl3-angle",            publish: true,
+     expectedDeps: [["com.badlogicgames.gdx", "gdx", "compile"]]],
+    [projectPath: ":extensions:gdx-tools",                         artifactId: "gdx-tools",                   publish: true,
+     expectedDeps: [["com.badlogicgames.gdx", "gdx-backend-lwjgl", "compile"], ["com.badlogicgames.gdx", "gdx-freetype", "compile"], ["com.badlogicgames.gdx", "gdx-backend-headless", "compile"]]],
+]
+
+/** Modules explicitly NOT in the release, with reasons for traceability. */
+ext.nonPublishModules = [
+    [projectPath: ":tests",                              artifactId: "tests",                        reason: "Aggregator for test modules; not published"],
+    [projectPath: ":tests:gdx-tests",                    artifactId: "gdx-tests",                    reason: "Test utilities and test cases; internal only"],
+    [projectPath: ":tests:gdx-tests-android",            artifactId: "gdx-tests-android",            reason: "Android test runner; not published"],
+    [projectPath: ":tests:gdx-tests-gwt",                artifactId: "gdx-tests-gwt",                reason: "GWT test runner; not published"],
+    [projectPath: ":tests:gdx-tests-iosrobovm",          artifactId: "gdx-tests-iosrobovm",          reason: "iOS test runner; not published"],
+    [projectPath: ":tests:gdx-tests-lwjgl",              artifactId: "gdx-tests-lwjgl",              reason: "LWJGL test runner; not published"],
+    [projectPath: ":tests:gdx-tests-lwjgl3",             artifactId: "gdx-tests-lwjgl3",             reason: "LWJGL3 test runner; not published"],
+]
+
+/** All modules in publishManifest that produce actual artifacts. */
+ext.getPublishArtifactModules = {
+    return publishManifest.findAll { it.publish }
+}
+
+/** All modules in publishManifest (including aggregator parents). */
+ext.getAllPublishModules = {
+    return publishManifest
+}
+
+/** Look up a manifest entry by project path. */
+ext.getPublishEntry = { String projectPath ->
+    return publishManifest.find { it.projectPath == projectPath }
+}
