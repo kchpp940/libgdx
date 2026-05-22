@@ -122,9 +122,7 @@ public class AndroidFragmentApplication extends Fragment implements AndroidAppli
 	 *           etc.).
 	 * @return the GLSurfaceView of the application */
 	public View initializeForView (ApplicationListener listener, AndroidApplicationConfiguration config) {
-		if (this.getVersion() < MINIMUM_SDK) {
-			throw new GdxRuntimeException("libGDX requires Android API Level " + MINIMUM_SDK + " or later.");
-		}
+		AndroidApplication.runPreflightChecks(config, this.getVersion());
 		GdxNativesLoader.load();
 		setApplicationLogger(new AndroidApplicationLogger());
 		graphics = new AndroidGraphics(this, config,

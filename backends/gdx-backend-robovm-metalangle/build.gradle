@@ -55,8 +55,6 @@ tasks.register('generate', JavaExec) {
 	outputs.dir 'src/'
 }
 
-compileJava.dependsOn generate
-
 tasks.register('fetchMetalANGLEKit', Download) {
 	doFirst {
 		file("build/tmp").mkdirs();

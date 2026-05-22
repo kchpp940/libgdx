@@ -14,7 +14,10 @@
  * limitations under the License.
  ******************************************************************************/
 
+apply plugin: "java"
+
 dependencies {
+	api project(":gdx")
 	api libraries.lwjgl3GLES
 }
 

@@ -114,9 +114,7 @@ public class AndroidApplication extends Activity implements AndroidApplicationBa
 	}
 
 	private void init (ApplicationListener listener, AndroidApplicationConfiguration config, boolean isForView) {
-		if (this.getVersion() < MINIMUM_SDK) {
-			throw new GdxRuntimeException("libGDX requires Android API Level " + MINIMUM_SDK + " or later.");
-		}
+		runPreflightChecks(config, this.getVersion());
 		config.nativeLoader.load();
 		setApplicationLogger(new AndroidApplicationLogger());
 		graphics = createGraphics(config);
@@ -541,5 +539,18 @@ public class AndroidApplication extends Activity implements AndroidApplicationBa
 
 	public KeyboardHeightProvider getKeyboardHeightProvider () {
 		return keyboardHeightProvider;
+	}
+
+	static void runPreflightChecks (AndroidApplicationConfiguration config, int sdkInt) {
+		GdxPreflight.checker("Android")
+			.require(sdkInt >= AndroidApplicationBase.MINIMUM_SDK, "Android API >= "
+				+ AndroidApplicationBase.MINIMUM_SDK, "在 build.gradle 中提高 minSdkVersion，或仅在符合条件的设备上运行")
+			.require(config != null, "AndroidApplicationConfiguration 不为 null", "调用 initialize(ApplicationListener, config) 时提供有效的配置实例")
+			.requirePositive(config.maxSimultaneousSounds, "maxSimultaneousSounds", "设置为 >=1 的值")
+			.require(config.sensorDelay > 0, "sensorDelay > 0", "使用 SENSOR_DELAY_* 常量或 >0 的微秒值")
+			.require(!config.useGL30 || sdkInt >= 18, "GLES3.0 要求 Android API >= 18", "关闭 useGL30 或提高 minSdkVersion")
+			.require(!config.useCompass || config.useAccelerometer,
+				"useCompass 依赖 useAccelerometer", "启用罗盘时也需启用 useAccelerometer")
+			.run();
 	}
 }

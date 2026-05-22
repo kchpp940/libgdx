@@ -48,6 +48,8 @@ import com.badlogic.gdx.Net;
 import com.badlogic.gdx.Preferences;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.Clipboard;
+import com.badlogic.gdx.utils.GdxPreflight;
+import com.badlogic.gdx.utils.GdxRuntimeException;
 
 public class IOSApplication implements Application {
 
@@ -114,6 +116,7 @@ public class IOSApplication implements Application {
 	}
 
 	final boolean didFinishLaunching (UIApplication uiApp, UIApplicationLaunchOptions options) {
+		runPreflightChecks(config, (int)NSProcessInfo.getSharedProcessInfo().getOperatingSystemVersion().getMajorVersion());
 		setApplicationLogger(new IOSApplicationLogger());
 		Gdx.app = this;
 		this.uiApp = uiApp;
@@ -463,5 +466,23 @@ public class IOSApplication implements Application {
 	 * @param listener The {#link IOSViewControllerListener} to add */
 	public void addViewControllerListener (IOSViewControllerListener listener) {
 		viewControllerListener = listener;
+	}
+
+	static void runPreflightChecks (IOSApplicationConfiguration config, int systemVersionMajor) {
+		GdxPreflight.checker("iOS")
+			.require(config != null, "IOSApplicationConfiguration 不为 null", "构造 IOSApplication 时提供有效的配置实例")
+			.require(config.orientationPortrait || config.orientationLandscape, "至少启用一种屏幕方向",
+				"在配置中打开 orientationPortrait 或 orientationLandscape")
+			.requireNonNegative(config.preferredFramesPerSecond, "preferredFramesPerSecond",
+				"使用 >=0 的值，0 表示使用屏幕支持的最大帧率")
+			.requireNonNegative(config.accelerometerUpdate, "accelerometerUpdate",
+				"使用 >=0 的秒值，0 表示不轮询")
+			.requireNonNegative(config.magnetometerUpdate, "magnetometerUpdate",
+				"使用 >=0 的秒值，0 表示不轮询")
+			.requirePositive(config.audioDeviceBufferSize, "audioDeviceBufferSize", "使用 >=1 的缓冲区大小")
+			.requirePositive(config.audioDeviceBufferCount, "audioDeviceBufferCount", "使用 >=1 的缓冲区数量")
+			.require(!config.useGL30 || systemVersionMajor >= 7, "GLES3.0 要求 iOS 7+",
+				"关闭 useGL30 或提高部署目标版本")
+			.run();
 	}
 }

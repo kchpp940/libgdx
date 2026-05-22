@@ -216,39 +216,6 @@ tasks.register('fetchNatives', Copy) {
 	doNotTrackState("Don't track state")
 }
 
-tasks.register('assembleNatives')
-
-gradle.projectsEvaluated {
-	subprojects.each { subproject ->
-		def jarTask = subproject.tasks.findByName('jnigenJarNativesDesktop')
-		if (jarTask) {
-			tasks.named('assembleNatives').configure {
-				dependsOn jarTask
-			}
-		}
-	}
-}
-
-tasks.register('fullAssemble') {
-	dependsOn tasks.named('assemble')
-	dependsOn tasks.named('assembleNatives')
-}
-
-gradle.projectsEvaluated {
-	subprojects.each { subproject ->
-		def distTask = subproject.tasks.findByName('dist')
-		if (distTask && subproject.path != ':tests:gdx-tests-gwt' && subproject.path != ':tests:gdx-tests-lwjgl' && subproject.path != ':tests:gdx-tests-lwjgl3') {
-			tasks.named('fullAssemble').configure {
-				dependsOn distTask
-			}
-		}
-	}
-}
-
-tasks.register('releaseAssemble') {
-	dependsOn tasks.named('fullAssemble')
-}
-
 apply from: rootProject.file('publish.gradle')
 
 if(rootProject.file('override.gradle').exists())

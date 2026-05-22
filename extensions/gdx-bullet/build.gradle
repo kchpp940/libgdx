@@ -29,6 +29,10 @@ sourceSets.main.java {
 	exclude "*.h"
 }
 
+dependencies {
+	api project(":gdx")
+}
+
 apply plugin: "com.badlogicgames.gdx.gdx-jnigen"
 jnigen {
 	sharedLibName = "gdx-bullet"
