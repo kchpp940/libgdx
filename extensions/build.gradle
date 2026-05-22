@@ -28,3 +28,9 @@ subprojects {
 	sourceSets.main.java.srcDirs = ["src"]
 	sourceSets.main.resources.srcDirs = ["res"]
 }
+
+configure(subprojects - project(":extensions:gdx-box2d-parent")) {
+	dependencies {
+		api project(":gdx")
+	}
+}

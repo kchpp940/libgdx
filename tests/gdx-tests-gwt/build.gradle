@@ -50,7 +50,19 @@ gwt {
 	maxHeapSize="1G" // Default 256m is not enough for gwt compiler. GWT is HUNGRY
 	minHeapSize="1G"
 
-	src = files(file("src/")) // Needs to be in front of "modules" below.
+	src = files(
+		file("src/"),
+		project(':tests:gdx-tests').sourceSets.main.allJava.srcDirs,
+		project(':tests:gdx-tests').sourceSets.main.resources.srcDirs,
+		project(':backends:gdx-backend-gwt').sourceSets.main.allJava.srcDirs,
+		project(':backends:gdx-backend-gwt').sourceSets.main.resources.srcDirs,
+		project(':extensions:gdx-box2d-parent:gdx-box2d').sourceSets.main.resources.srcDirs,
+		project(':extensions:gdx-box2d-parent:gdx-box2d-gwt').sourceSets.main.allJava.srcDirs,
+		project(':extensions:gdx-box2d-parent:gdx-box2d-gwt').sourceSets.main.resources.srcDirs,
+		project(':gdx').sourceSets.main.allJava.srcDirs,
+		project(':gdx').sourceSets.main.resources.srcDirs,
+		sourceSets.main.resources.srcDirs
+	)
 	modules 'com.badlogic.gdx.tests.gwt.GdxTestsGwt'
 	devModules 'com.badlogic.gdx.tests.gwt.GdxTestsGwt'
 
@@ -112,24 +124,6 @@ tasks.register('dist') {
 	}
 }
 
-
-tasks.register('addSource') {
-	doLast {
-		sourceSets.main.compileClasspath += files(project(':tests:gdx-tests').sourceSets.main.allJava.srcDirs)
-		sourceSets.main.compileClasspath += files(project(':tests:gdx-tests').sourceSets.main.resources.srcDirs)
-		sourceSets.main.compileClasspath += files(project(':backends:gdx-backend-gwt').sourceSets.main.allJava.srcDirs)
-		sourceSets.main.compileClasspath += files(project(':backends:gdx-backend-gwt').sourceSets.main.resources.srcDirs)
-		sourceSets.main.compileClasspath += files(project(':extensions:gdx-box2d-parent:gdx-box2d').sourceSets.main.resources.srcDirs)
-		sourceSets.main.compileClasspath += files(project(':extensions:gdx-box2d-parent:gdx-box2d-gwt').sourceSets.main.allJava.srcDirs)
-		sourceSets.main.compileClasspath += files(project(':extensions:gdx-box2d-parent:gdx-box2d-gwt').sourceSets.main.resources.srcDirs)
-		sourceSets.main.compileClasspath += files(project(':gdx').sourceSets.main.allJava.srcDirs)
-		sourceSets.main.compileClasspath += files(project(':gdx').sourceSets.main.resources.srcDirs)
-		sourceSets.main.compileClasspath += files(sourceSets.main.resources.srcDirs)
-	}
-}
-
-tasks.compileGwt.dependsOn(addSource)
-tasks.draftCompileGwt.dependsOn(addSource)
 
 eclipse {
 	classpath {

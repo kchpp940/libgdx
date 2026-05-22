@@ -89,7 +89,10 @@ dependencies {
 }
 
 test {
-	dependsOn("validateIOSHeader")
+	def isMacOS = System.getProperty('os.name', '').toLowerCase().contains('mac')
+	if (isMacOS || project.hasProperty("validateIOS")) {
+		dependsOn("validateIOSHeader")
+	}
 	testLogging {
 		events "passed", "skipped", "failed", "standardOut", "standardError"
 	}

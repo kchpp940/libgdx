@@ -111,3 +111,8 @@ tasks.register('buildRunnables') {
 		println "Building ye runnables"
 	}
 }
+
+tasks.register('dist') {
+	dependsOn tasks.named('uberJar')
+	dependsOn tasks.named('buildRunnables')
+}
